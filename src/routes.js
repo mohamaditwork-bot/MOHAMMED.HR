@@ -285,6 +285,26 @@ export async function getSettings(env) {
       await env.HR.put("settings", JSON.stringify(s));
     } catch (e) { console.error("rev 13 update failed", e); }
   }
+  // rev 14 (owner request): the People & Culture supervisor signs in from scratch again.
+  if ((s.settings_rev || 0) < 14) {
+    try {
+      const db = await getDb(env);
+      const ps = await db.query("SELECT id_no FROM employees WHERE status <> 'left' AND kind = 'staff' AND job_title ~* 'people\\s*&\\s*culture\\s*supervisor'");
+      const users = await getUsers(env);
+      let changed = false;
+      for (const p of ps) {
+        const id = String(p.id_no), rec = users[id];
+        if (rec && rec.role === "editor") {
+          await resetLogin(env, rec, id);
+          changed = true;
+          await audit(env, { name: "النظام" }, "reset_login", "user", id, { name: rec.name });
+        }
+      }
+      if (changed) await saveUsers(env, users);
+      s = { ...s, settings_rev: 14 };
+      await env.HR.put("settings", JSON.stringify(s));
+    } catch (e) { console.error("rev 14 update failed", e); }
+  }
   return { ...DEFAULT_SETTINGS, ...s };
 }
 
