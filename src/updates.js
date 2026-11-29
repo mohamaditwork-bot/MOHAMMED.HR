@@ -599,6 +599,8 @@ H.master = async (db, wb) => {
 //   تجديد العقد    → renew the contract for a year now (only when it ends within 120 days — safe to upload twice)
 //   تقييم وتجديد   → start an appraisal + renewal for the manager in «القيمة» (الحقل = manager's title); skipped if one is open
 //   إلغاء قيد الإصدار → undo «قيد الإصدار» for a document (الحقل = which document)
+//   حذف من التأمين → deleted from the medical insurance policy: the member and the dependents under the same
+//                    membership leave the insurance list (kept in the recycle bin) — works after «حذف» too
 const FIX_FIELDS = { "الاسم عربي": "name_ar", "الاسم": "name_ar", "الاسم إنجليزي": "name_en", "الجوال": "mobile", "الإيميل": "email", "القسم": "department", "القطاع": "sector", "المسمى": "job_title", "المسمى الوظيفي": "job_title", "مهنة قوى": "qiwa_job", "مهنة الإقامة": "iqama_job", "الجنسية": "nationality", "الجنس": "gender", "الميلاد": "birth_date", "الانضمام": "join_date", "المباشرة": "start_date", "الدرجة": "grade", "الإجازة": "leave_days", "الأساسي": "basic_salary", "الراتب الأساسي": "basic_salary", "السكن": "housing", "النقل": "transport", "الإجمالي": "total_salary", "الراتب الإجمالي": "total_salary", "البنك": "bank", "الآيبان": "iban", "الشركة": "company", "الرقم الوظيفي": "emp_no", "ساعات العمل": "work_hours", "ملاحظات": "notes" };
 const FIX_DOCS = { "الإقامة": "iqama", "الجواز": "passport", "الشهادة الصحية": "health", "أجير": "ajeer", "رخصة العمل": "work_permit", "العقد": "contract", "التأمين": "insurance" };
 
@@ -625,6 +627,22 @@ H.fixes = async (db, wb) => {
         if (back) map.set(id, back);
         out.push(`↩ ${row.name_ar || row.name_en || id} (${id}) رجع للنظام من السلة${why ? ` — ${why}` : ""}`);
       } else out.push(`↩ ${txt(r["الاسم"]) || id} (${id}) انشال من قائمة المغادرين — ينضاف مع ملف العمالة أو Master Data`);
+      done++;
+      continue;
+    }
+    if (act === "حذف من التأمين") {
+      if (!/^[12]\d{9}$/.test(id)) { out.push(`❔ ${txt(r["الاسم"]) || id}: رقم الهوية غير صحيح`); continue; }
+      // The member's own row, the dependents on the same membership (member no. = 00 + ID + suffix), and anyone
+      // still linked to the employee. Removing the employee only unlinks these rows, so it is done here.
+      const members = await db.query(
+        `SELECT id FROM insurance WHERE id_no = $1 OR member_no LIKE $2${e ? " OR employee_id = $3" : ""}`,
+        e ? [id, `00${id}%`, e.id] : [id, `00${id}%`]);
+      for (const m of members) {
+        await toTrash(db, "insurance", m.id, { name: "تصحيحات" });
+        await db.query("DELETE FROM insurance WHERE id = $1", [m.id]);
+      }
+      const who = e ? nm(e) : txt(r["الاسم"]) || id;
+      out.push(members.length ? `🩺 ${who} (${id}) انشال من التأمين الطبي (${members.length} عضو)${why ? ` — ${why}` : ""}` : `↩ ${who} (${id}) مو مسجل في التأمين`);
       done++;
       continue;
     }
