@@ -1,7 +1,7 @@
 // HR control platform — single page app (vanilla ES modules, no build step).
 import { t, f, getLang, setLang } from "./i18n.js";
 import { renderDoc, sigPad, GRADES, DECISIONS, STATUS as APR_STATUS } from "./appraisal-doc.js";
-import { CRITERIA_SETS, setFor } from "./appraisal-criteria.js";
+import { CRITERIA_SETS, DEFAULT_SET, ACCOR_GROUPS } from "./appraisal-criteria.js";
 import {
   DOC_TYPES, DEFAULT_SETTINGS, docStatus, buildAlerts, ratio, groupRatio, isSaudi, saudisNeeded, ruleCoverage, leavingReason, renewalReady, docApplies, profileOnly,
 } from "./logic.js";
@@ -448,7 +448,7 @@ function printDoc({ title, subtitle = "", body, landscape = false, sign = true, 
   if (!ps) { ps = document.createElement("style"); ps.id = "printPage"; document.head.appendChild(ps); }
   const cssText = (v) => String(v).replace(/[\\"<>{}\n\r]/g, " ");
   const footer = `${cssText(t("print.page"))} " counter(page) " / " counter(pages) "   •   ${cssText(hotelName())} — ${cssText(t("hr"))}   •   ${cssText(t("print.conf"))}`;
-  ps.textContent = `@media print { @page { size: A4 ${landscape ? "landscape" : "portrait"}; margin: 12mm 10mm 15mm; @bottom-center { content: "${footer}"; font-size: 8pt; color: #666; } } }`;
+  ps.textContent = `@media print { @page { size: A4 ${landscape ? "landscape" : "portrait"}; margin: 12mm 10mm 15mm; @top-left { content: ""; } @top-center { content: ""; } @top-right { content: ""; } @bottom-left { content: ""; } @bottom-right { content: ""; } @bottom-center { content: "${footer}"; font-size: 8pt; color: #666; } } }`;
   document.body.classList.add("printing-doc");
 }
 function endPrint() {
@@ -1856,16 +1856,16 @@ function newAppraisal(empId) {
       <div class="full apr-crit" id="aCrit"></div>
     </form><p class="muted small">${esc(t("apr.flow"))}</p><p class="msg err" id="aerr"></p></div>
     <footer><button class="btn ghost" data-close>${esc(t("cancel"))}</button><button class="btn" id="asave">${esc(t("apr.create"))}</button></footer>`);
-  // The criteria follow the employee's department; HR can pick another set.
-  const sel = $('[name="criteria_set"]', m.root), empSel = $('[name="employee_id"]', m.root);
+  // The Accor «Future Leaders» form by default; HR can pick a department set instead.
+  const sel = $('[name="criteria_set"]', m.root);
   const showCrit = () => {
     const s = CRITERIA_SETS[sel.value];
-    $("#aCrit", m.root).innerHTML = `<b>${esc(t("apr.crit"))}</b><ol>${s.criteria.map((c) => `<li>${esc(L() === "en" ? c.en : c.ar)} <span class="muted small">(${c.w})</span></li>`).join("")}</ol>`;
+    const extra = (c) => (s.accor ? ` <span class="muted small">— ${esc(ACCOR_GROUPS[c.group]?.[L() === "en" ? 1 : 0] || "")} • ★1–4</span>` : ` <span class="muted small">(${c.w})</span>`);
+    $("#aCrit", m.root).innerHTML = `<b>${esc(t("apr.crit"))}</b><ol>${s.criteria.map((c) => `<li>${esc(L() === "en" ? c.en : c.ar)}${extra(c)}</li>`).join("")}</ol>`;
   };
-  const autoSet = () => { const e = EMP.get(+empSel.value); if (e) sel.value = setFor(e.department, e.job_title); showCrit(); };
-  empSel.addEventListener("change", autoSet);
+  sel.value = DEFAULT_SET;
   sel.addEventListener("change", showCrit);
-  autoSet();
+  showCrit();
   $("#asave", m.root).onclick = async () => {
     const frm = $("#afrm", m.root);
     if (!frm.reportValidity()) return;

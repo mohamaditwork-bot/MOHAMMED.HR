@@ -1,10 +1,66 @@
 // Appraisal criteria per department (shared by the server and the browser).
-// Each set: 7–9 criteria, weights total 100, scored 1–5 (points = weight × score / 5).
+// Each department set: 7–9 criteria, weights total 100, scored 1–5 (points = weight × score / 5). The Accor set is scored 1–4 stars.
 
 const ATT = { id: "attendance", ar: "الحضور والانضباط والالتزام بالمواعيد", en: "Attendance & punctuality", w: 10 };
 const GROOM = (w = 10) => ({ id: "grooming", ar: "المظهر الشخصي والالتزام بالزي الرسمي", en: "Grooming & uniform standards", w });
 
+// Accor «Probationary Check Point Discussion — Future Leaders» (IMEA): 7 competencies rated 1–4 stars,
+// with the reference guide's indicative behaviours. Each counts equally (points = stars / 4).
+export const ACCOR_GROUPS = {
+  myself: ["قيادة نفسي", "Leading myself"], others: ["قيادة الآخرين", "Leading others"], business: ["قيادة الأعمال", "Leading the business"],
+};
+export const STARS = [null,
+  ["لم تُلاحظ السلوكيات المطلوبة للكفاءة", "Required competency behaviours not observed", "غير ملاحظة"],
+  ["لوحظت بعض سلوكيات الكفاءة، يحتاج مزيدًا من التطوير", "Some behaviours of the competency observed, needs further development", "يحتاج تطوير"],
+  ["يُظهر الكفاءة المطلوبة للوظيفة", "Demonstrates required competency for the role", "مطابق للمطلوب"],
+  ["يُظهر الكفاءة بمستوى أعلى من المطلوب", "Demonstrates competency above the required level", "أعلى من المطلوب"],
+];
+export const REFLECT = [
+  ["فكّر خلال الأشهر القليلة الماضية:", "Reflect over the past few months:"],
+  ["ما الذي حدث بشكل جيد؟ وما الذي كان يمكن أن يحدث بشكل مختلف؟", "What went well? What could have gone differently?"],
+  ["ما السلوكيات التي ظهرت؟", "Which behaviour(s) were illustrated?"],
+  ["ماذا كانت النتائج؟", "What were the outcomes?"],
+];
+const AC = (id, group, ar, en, d_ar, d_en, b_ar, b_en) => ({ id, group, ar, en, w: 1, max: 4, d_ar, d_en, b_ar, b_en });
+const ACCOR = {
+  ar: "قادة المستقبل — أكور", en: "Accor Future Leaders", accor: true,
+  criteria: [
+    AC("proactivity", "myself", "الاستباقية والمبادرة", "Proactivity and initiative",
+      "منفتح ويهتم ببيئته لتوقع الاحتياجات والتوقعات.", "As a Heartist, is open and pays attention to his/her environment to anticipate needs and expectations.",
+      ["يطرح أسئلة لتحديد التوقعات وتوضيح احتياجات ضيوفنا وفرقنا", "يركز على الحلول ويشارك أفكاره، ويحدد المشكلة الأساسية بسرعة", "يعرف كيف يتعامل مع المشكلات ويتواصل بشأنها"],
+      ["Asks questions to identify expectations and clarifies needs of our Guests and teams", "Is solution focused and shares own ideas. Quickly identifies the core problem", "Knows how to deal with and communicate on issues"]),
+    AC("positive_mindset", "myself", "العقلية الإيجابية", "Positive mindset",
+      "تعال كما أنت. يُثري نفسه بفهم الاختلافات، ويتقبل الأفكار والمفاهيم ووجهات النظر الجديدة.", "Come as you are. Enriches himself/herself through understanding differences. Is receptive to new ideas, perceptions and points of view.",
+      ["فضولي، يطرح الأسئلة لتحقيق أفضل النتائج، ومنفتح على التغيير", "يُظهر رغبة في تعلم مهارات ومعارف جديدة ويطبقها", "يحترم الثقافات المتنوعة والتفضيلات الفردية، إيجابي ومتماسك ومتسامح في المواقف الصعبة"],
+      ["Curious, asks questions to achieve the best possible outcomes, is open to change", "Demonstrates a desire to learn new skills, knowledge and puts them into practice", "Celebrates and is inclusive of diverse cultures and individual preferences. Is positive, composed and tolerant across a wide range of challenging situations"]),
+    AC("self_confidence", "myself", "الثقة بالنفس", "Self confidence",
+      "يعمل بهدف ويُظهر الثقة بالنفس لبناء علاقة إيجابية مع الضيوف والزملاء، ويجسد قيم أكور.", "Works with purpose and demonstrates self-confidence to establish a positive relationship with Guests and colleagues, embodies the Accor values.",
+      ["يطلب الملاحظات على سلوكه وأدائه بانتظام ليتحسن", "يعبّر بثقة وحرية عن وجهات نظره وأفكاره", "إيجابي ومبادر في كل المواقف، يتواضع ويتعلم من أخطائه"],
+      ["Regularly seeks feedback about his/her behaviour and performance in order to improve", "Feels free to confidently express own perspectives and ideas", "Has a positive and proactive approach in all situations, aligns own actions to the values of Accor. Demonstrates humility, is able to learn from mistakes"]),
+    AC("communication", "others", "التواصل", "Communication",
+      "يبني العلاقات ويؤسس علاقة صادقة مع الآخرين.", "Builds connections and establishes an authentic relationship with others.",
+      ["يتواصل دائمًا بأسلوب Heartist", "ينقل المعلومات المهمة باستمرار ويتأكد من فهمها", "يُظهر الاحترام في كل تواصله، مع الوعي الثقافي"],
+      ["Always communicates in a Heartist way", "Communicates relevant information frequently and ensures understanding", "Demonstrates respect in all communications, including cultural awareness"]),
+    AC("team_player", "others", "العمل ضمن الفريق", "Team player",
+      "يعمل بتعاون وشمولية مع أعضاء الفريق لبناء علاقة ثقة واحترام متبادل، ويدعم زملاءه بانفتاح.", "Works collaboratively and inclusively with team members to develop a mutual relationship of trust and respect. Always supports colleagues openly in the working environment.",
+      ["يعمل بروح الفريق ويبني العلاقات داخله", "مستعد دائمًا لمساعدة الآخرين، ويبادر بالمساعدة دون أن يُطلب منه", "يقدم ملاحظات إيجابية وبنّاءة", "يتحمل مسؤولية أخطائه ويعمل مع الآخرين لتصحيحها، ويهتم بصحته وسلامته وسلامة الآخرين"],
+      ["Is a team player, works well with others and builds relationships in the team", "Is always willing to help others. Offers help spontaneously, without being asked first", "Provides positive and constructive feedback", "Takes ownership for mistakes when they occur, and works with others to rectify. Is proactive in caring for own health and safety and that of others in the workplace"]),
+    AC("business_awareness", "business", "الوعي بالأعمال", "Business awareness",
+      "يبحث عن فرص لزيادة إيرادات العمل ورفع الإنتاجية و/أو تقليل الهدر والمصاريف.", "Seeks opportunities to grow the revenue of the business, increasing productivity and/or minimizing loss or expenses.",
+      ["يقترح أفكارًا وحلولًا مبتكرة لتحسين الأداء و/أو تجربة الضيف", "يعي بيئة عمله والمنافسين والسوق", "يفخر بإنجازاته ويقدّر جهود الآخرين", "يهتم بالفندق والأقسام الأخرى"],
+      ["Suggests innovative ideas and solutions to improve business performance, and/or positively impacts Guest experience", "Is aware of his/her working environment and those of the competition and market", "Is proud of own achievements and recognises the efforts of others", "Takes an active interest in the hotel/business unit and other departments"]),
+    AC("guest_focus", "business", "التركيز على الضيف", "Guest focus",
+      "يضع الضيف في قلب كل ما يقوم به، ويجعل احتياجاته محور أداء مسؤولياته وحل المشكلات.", "Places the Guests at the heart of everything they do, making their needs a primary focus in fulfilling their job responsibilities and resolving issues.",
+      ["يتفاعل بمبادرة ويصنع ذكريات دافئة طوال رحلة الضيف", "يشجع الضيوف على التفاعل مع الفندق وعلامات أكور عبر التواصل الاجتماعي وأدوات التقييم", "يروّج للمنتجات والخدمات لتلبية احتياجات الضيف، ولبرامج الولاء ومزاياها", "يجسد ثقافة Heartist وثقافة خدمة العلامة"],
+      ["Proactively engages and creates heartwarming memories throughout the Guest journey", "Encourages Guests to proactively engage with hotel/Accor brands through social media and feedback tools", "Promotes products and Guest services to meet the needs of the Guest, and ALL loyalty programmes and benefits", "Embodies Heartist and brand service culture"]),
+  ],
+};
+// New appraisals use the Accor form unless HR picks a department set.
+export const DEFAULT_SET = "accor";
+export const isAccor = (criteria) => Array.isArray(criteria) && criteria.length > 0 && criteria.every((c) => c.max === 4 && c.group);
+
 export const CRITERIA_SETS = {
+  accor: ACCOR,
   kitchen: {
     ar: "المطبخ", en: "Kitchen",
     criteria: [

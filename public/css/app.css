@@ -271,7 +271,8 @@ html[dir="rtl"] .toast { transform: translateX(50%); }
 /* ===== Print ===== */
 .print-head { display: none; }
 @media print {
-  @page { size: A4; margin: 12mm; }
+  /* Empty page-margin boxes: the browser then prints no page address, date or title in the PDF header/footer. */
+  @page { size: A4; margin: 12mm; @top-left { content: ""; } @top-center { content: ""; } @top-right { content: ""; } @bottom-left { content: ""; } @bottom-right { content: ""; } }
   :root { --bg: #fff; --surface: #fff; --surface-2: #f4f5f9; --text: #111; --muted: #555; --line: #ddd; --brand: #23234f; }
   body { background: #fff; font-size: 11.5px; }
   .side, .topbar, .toolbar, .chips, .page-head .acts, .menu-btn, .no-print, .toast, .modal-bg .x, .modal footer { display: none !important; }
@@ -417,6 +418,25 @@ tbody tr:hover .row-acts { opacity: 1; }
 .ad-sig-empty { height: 70px; }
 @media (max-width: 640px) { .ad-sigs { grid-template-columns: 1fr; } }
 @media print { .ad-sigs, .ad-sig { break-inside: avoid; } }
+/* Accor «Probationary Check Point — Future Leaders» document */
+.stars { color: #c9a24b; letter-spacing: 1px; white-space: nowrap; font-size: 15px; }
+.stars i { font-style: normal; color: #d9dbe6; }
+.ac-reflect { background: #fbf3ee; border: 1px solid #efd5c7; color: #6b3a24; border-radius: 10px; padding: 8px 12px; margin: 10px 0; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
+.ac-reflect small { color: #9a6b55; font-weight: 400; }
+.accor-doc .ac-table th, .accor-doc .ac-table td { vertical-align: top; white-space: normal; }
+.accor-doc .ac-table thead th { width: 37%; } .accor-doc .ac-table thead th:first-child { width: 26%; }
+.accor-doc .ac-table th { position: static; }
+.accor-doc .ac-c { background: #f4efe7; color: #23234f; font-weight: 700; text-align: start; }
+.accor-doc .ac-c small { display: block; font-weight: 400; color: #6b6f86; font-size: 11px; }
+.accor-doc .ac-grp td { background: #23234f; color: #fff; font-weight: 700; font-size: 12px; padding: 4px 8px; }
+.accor-doc .ac-grp small { color: #c9cbe6; font-weight: 400; }
+.accor-doc .ac-sum .ac-c, .accor-doc .ac-sum td { background: #fdf8ec; }
+.ac-lvl { display: block; color: #555; font-size: 11px; line-height: 1.4; margin-top: 2px; }
+.ac-note { margin-top: 4px; white-space: pre-wrap; font-size: 12.5px; }
+.ac-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 11.5px; color: #444; margin: 6px 0 10px; }
+.ac-legend small { color: #777; }
+.ac-legend .stars { font-size: 12px; }
+@media print { .accor-doc .ac-table tr { break-inside: avoid; } .accor-doc .ac-grp td, .accor-doc .ac-c, .ac-reflect { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
 .modal.wide { width: min(1100px, 100%); }
 .dec-t.renew { color: var(--green, #1e9e5a); font-weight: 700; } .dec-t.not_renew { color: var(--red); font-weight: 700; } .dec-t.renew_conditional { color: #c98a12; font-weight: 700; }
 @media print {
@@ -625,3 +645,6 @@ table.rn mark { background: #fff2a8; padding: 0 3px; }
   .rn-signl { flex-wrap: nowrap; } .rn-sig { min-height: 40px; } .rn-sig img { height: 40px; max-width: 170px; }
 }
 @media print { .rn-page { break-before: page; page-break-before: always; border-top: 0; margin-top: 0; padding-top: 0; } table.rn tr { break-inside: avoid; } }
+
+/* English lines inside the Arabic Accor form: their own direction, right-aligned under the Arabic. */
+small.en { display: block; text-align: right; unicode-bidi: isolate; }

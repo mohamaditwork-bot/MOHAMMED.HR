@@ -2,7 +2,7 @@
 // through private links: manager rates & signs, then the employee signs.
 import { getDb } from "./db.js";
 import { toTrash } from "./trash.js";
-import { CRITERIA_SETS, setFor, totalWeight } from "../public/js/appraisal-criteria.js";
+import { CRITERIA_SETS, DEFAULT_SET, totalWeight } from "../public/js/appraisal-criteria.js";
 
 // Legacy criteria (weights total 70) — kept for appraisals created before department-specific sets.
 export const CRITERIA = [
@@ -33,13 +33,13 @@ const criteriaOf = (a) => {
 };
 export const setNameOf = (key) => (CRITERIA_SETS[key] ? `نموذج ${CRITERIA_SETS[key].ar}` : null);
 
-// Scores are 1..5 per criterion; points = weight × score / 5.
+// Scores are 1..max per criterion (5, or 4 stars on the Accor form); points = weight × score / max.
 export function computeTotal(scores, list = CRITERIA) {
   let pts = 0;
   for (const c of list) {
-    const s = Number(scores?.[c.id]);
-    if (!(s >= 1 && s <= 5)) return null;
-    pts += (c.w * s) / 5;
+    const s = Number(scores?.[c.id]), max = c.max || 5;
+    if (!(Number.isInteger(s) && s >= 1 && s <= max)) return null;
+    pts += (c.w * s) / max;
   }
   const pct = Math.round((pts / totalWeight(list)) * 1000) / 10;
   return { points: Math.round(pts * 10) / 10, pct, grade: gradeOf(pct) };
@@ -53,6 +53,17 @@ function token() {
   return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 const SIG_RE = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
+// Free-text notes per criterion (+ «support required» and «short-term goals»), as on the Accor form.
+function cleanNotes(raw, list) {
+  if (!raw || typeof raw !== "object") return null;
+  const out = {};
+  for (const k of [...list.map((c) => c.id), "support", "goals"]) {
+    const v = String(raw[k] ?? "").trim().slice(0, 1000);
+    if (v) out[k] = v;
+  }
+  return Object.keys(out).length ? out : null;
+}
+const notesOf = (v) => (typeof v === "string" ? JSON.parse(v || "null") : v) || null;
 const iso = (v) => (v instanceof Date ? v.toISOString() : v);
 
 // Public view of an appraisal for a signer (no ID numbers, no salary).
@@ -80,6 +91,7 @@ function publicView(a) {
     employee: { name_ar: a.name_ar, name_en: a.name_en, job_title: a.job_title, department: a.department, join_date: jd, emp_no: a.emp_no },
     scores: a.scores, total: a.total, grade: a.grade, decision: a.decision, decision_note: a.decision_note,
     manager_comment: a.manager_comment, employee_comment: a.employee_comment,
+    manager_notes: notesOf(a.manager_notes), employee_notes: notesOf(a.employee_notes),
     manager_sig: a.manager_sig, manager_signed_at: iso(a.manager_signed_at),
     employee_sig: a.employee_sig, employee_signed_at: iso(a.employee_signed_at),
     hr_sig: a.hr_sig || null, hr_name: a.hr_name || null, hr_signed_at: iso(a.hr_signed_at),
@@ -94,7 +106,7 @@ function publicView(a) {
 export async function createAppraisal(db, { employee_id, manager_name, manager_title, period, criteria_set, created_by }) {
   const e = (await db.query("SELECT department, job_title FROM employees WHERE id = $1", [employee_id]))[0];
   if (!e) return null;
-  const setKey = CRITERIA_SETS[criteria_set] ? criteria_set : setFor(e.department, e.job_title);
+  const setKey = CRITERIA_SETS[criteria_set] ? criteria_set : DEFAULT_SET;
   const r = await db.query(
     `INSERT INTO appraisals (employee_id, period, manager_name, manager_title, status, token_mgr, expires_at, created_by, criteria, criteria_set)
      VALUES ($1,$2,$3,$4,'manager',$5, now() + interval '30 days', $6, $7, $8) RETURNING id, token_mgr`,
@@ -110,7 +122,9 @@ export async function signRoute(req, env, audit) {
   if (req.method === "GET") {
     const a = await byToken(db, new URL(req.url).searchParams.get("token"));
     if (!a) return json({ error: "الرابط غير صحيح أو تم إلغاؤه" }, 404);
-    if (a.expires_at && new Date(a.expires_at) < new Date() && a.status !== "completed") return json({ error: "انتهت صلاحية الرابط — اطلب رابطًا جديدًا من الموارد البشرية" }, 410);
+    // Once this link's step is signed, the form is only shown inside the system (signed-in users).
+    if (a.status === "completed" || (a.role === "manager" && a.status !== "manager")) return json({ done: true, role: a.role, status: a.status });
+    if (a.expires_at && new Date(a.expires_at) < new Date()) return json({ error: "انتهت صلاحية الرابط — اطلب رابطًا جديدًا من الموارد البشرية" }, 410);
     return json(publicView(a));
   }
   const body = await req.json().catch(() => null);
@@ -139,8 +153,8 @@ export async function signRoute(req, env, audit) {
     await db.query(
       `UPDATE appraisals SET scores = $1, total = $2, grade = $3, decision = $4, decision_note = $5, manager_comment = $6,
          manager_name = $7, manager_sig = $8, manager_signed_at = now(), status = 'employee', token_emp = $9,
-         expires_at = now() + interval '30 days' WHERE id = $10`,
-      [JSON.stringify(scores), tot.pct, tot.grade, decision, note, comment, name, sig, tok, a.id]
+         expires_at = now() + interval '30 days', manager_notes = $11 WHERE id = $10`,
+      [JSON.stringify(scores), tot.pct, tot.grade, decision, note, comment, name, sig, tok, a.id, JSON.stringify(cleanNotes(body.notes, list))]
     );
     await audit(env, { id: "sign", name: `${name} (مدير)` }, "manager_sign", "appraisals", a.id, { pct: tot.pct, decision });
     return json({ ok: true, next: "employee", employee_token: tok });
@@ -149,8 +163,8 @@ export async function signRoute(req, env, audit) {
   const wish = String(body.wish || "");
   if (!["renew", "not_renew"].includes(wish)) return json({ error: "اختر رغبتك في تجديد العقد" }, 400);
   await db.query(
-    "UPDATE appraisals SET employee_comment = $1, employee_sig = $2, employee_signed_at = now(), status = 'completed', employee_wish = $3 WHERE id = $4",
-    [comment, sig, wish, a.id]
+    "UPDATE appraisals SET employee_comment = $1, employee_sig = $2, employee_signed_at = now(), status = 'completed', employee_wish = $3, employee_notes = $5 WHERE id = $4",
+    [comment, sig, wish, a.id, JSON.stringify(cleanNotes(body.notes, criteriaOf(a)))]
   );
   await db.query(
     "INSERT INTO tasks (category, title, person, details, status, source) VALUES ('renewal', $1, $2, $3, 'open', 'appraisal')",
