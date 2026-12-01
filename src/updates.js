@@ -5,7 +5,8 @@ import * as XLSXns from "xlsx";
 import { sheetRows } from "./parse.js";
 import { toTrash, restoreFromTrash } from "./trash.js";
 import { renewContractDoc } from "./renewals.js";
-import { createAppraisal } from "./appraisals.js";
+import { createAppraisal, TOKEN_RE } from "./appraisals.js";
+import { CRITERIA_SETS, DEFAULT_SET } from "../public/js/appraisal-criteria.js";
 
 const XLSX = XLSXns.SSF ? XLSXns : XLSXns.default;
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -733,9 +734,27 @@ H.fixes = async (db, wb) => {
     } else if (act === "تقييم وتجديد") {
       const mname = txt(val);
       if (!mname) { out.push(`❔ ${nm(e)}: اكتب اسم المدير في «القيمة»`); continue; }
-      const open = (await db.query("SELECT id FROM appraisals WHERE employee_id = $1 AND (status <> 'completed' OR created_at > now() - interval '60 days') LIMIT 1", [e.id]))[0];
-      if (open) { out.push(`↩ ${nm(e)}: عنده تقييم من قبل (رقم ${open.id})`); done++; continue; }
-      const a = await createAppraisal(db, { employee_id: e.id, manager_name: mname, manager_title: field, period: String(new Date().getFullYear()), created_by: "تصحيحات" });
+      // «رمز الرابط»: a link code prepared by HR, so the manager's message can be written before the upload.
+      const tk = txt(r["رمز الرابط"]) || null;
+      if (tk && !TOKEN_RE.test(tk)) { out.push(`❔ ${nm(e)}: رمز الرابط غير صحيح`); continue; }
+      if (tk) {
+        const mine = (await db.query("SELECT id, employee_id FROM appraisals WHERE token_mgr = $1 OR token_emp = $1", [tk]))[0];
+        if (mine && mine.employee_id === e.id) { out.push(`↩ ${nm(e)}: الرابط موجود من قبل (رقم ${mine.id})`); done++; continue; }
+        if (mine) { out.push(`❔ ${nm(e)}: رمز الرابط مستخدم لموظف ثاني`); continue; }
+      }
+      const open = (await db.query("SELECT id, status FROM appraisals WHERE employee_id = $1 AND (status <> 'completed' OR created_at > now() - interval '60 days') ORDER BY created_at DESC LIMIT 1", [e.id]))[0];
+      if (open && tk && open.status === "manager") {
+        // Not signed yet: move it to the current form and the prepared link (the old link stops working).
+        const set = CRITERIA_SETS[DEFAULT_SET];
+        await db.query(
+          `UPDATE appraisals SET token_mgr = $1, manager_name = $2, manager_title = $3, criteria = $4, criteria_set = $5,
+             expires_at = now() + interval '30 days' WHERE id = $6 AND status = 'manager'`,
+          [tk, mname, field || null, JSON.stringify(set.criteria), DEFAULT_SET, open.id]);
+        out.push(`🔁 ${nm(e)}: تحدّث رابط التقييم (رقم ${open.id}) — نموذج ${set.ar} — المدير ${mname}`);
+        done++; continue;
+      }
+      if (open) { out.push(`↩ ${nm(e)}: عنده تقييم من قبل (رقم ${open.id}${open.status === "employee" ? " — المدير وقّع، بانتظار الموظف" : open.status === "completed" ? " — مكتمل" : ""})`); done++; continue; }
+      const a = await createAppraisal(db, { employee_id: e.id, manager_name: mname, manager_title: field, period: String(new Date().getFullYear()), created_by: "تصحيحات", tok: tk });
       out.push(`📝 ${nm(e)}: انعمل تقييم وتجديد عقد — المدير ${mname} (الرابط في صفحة «التقييم وتجديد العقود»)${a ? "" : " ❔"}`);
     } else if (act === "مطابقة صحيحة") {
       // Checked on every platform: everything is correct.

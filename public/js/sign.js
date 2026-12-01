@@ -4,7 +4,7 @@ import { ACCOR_GROUPS, REFLECT } from "./appraisal-criteria.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const view = $("#sv");
-const tok = new URLSearchParams(location.search).get("t") || "";
+const tok = (location.pathname.match(/^\/s\/([A-Za-z0-9_-]+)/) || [])[1] || new URLSearchParams(location.search).get("t") || "";
 
 async function load() {
   const r = await fetch("/api/sign?token=" + encodeURIComponent(tok));
@@ -100,7 +100,7 @@ function managerForm(d) {
     const dec = view.querySelector('input[name="dec"]:checked');
     return { ...body, scores, decision: dec?.value, decision_note: $("#note").value, comment: $("#cmt").value, notes: accor ? notesFrom() : null };
   }, (out) => {
-    const link = `${location.origin}/sign.html?t=${encodeURIComponent(out.employee_token)}`;
+    const link = `${location.origin}/s/${encodeURIComponent(out.employee_token)}`;
     const msg = `السلام عليكم، نرجو الاطلاع على تقييم الأداء وقرار تجديد العقد والتوقيع عليه عبر الرابط:\n${link}`;
     view.innerHTML = `<div class="card sign-msg"><div class="big">✅</div><h2>تم توقيع المدير بنجاح</h2>
       <p>الخطوة التالية: توقيع الموظف. أرسل له الرابط أو خله يوقّع الحين من نفس الجهاز.</p>
