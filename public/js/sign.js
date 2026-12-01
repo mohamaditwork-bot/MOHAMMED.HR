@@ -1,5 +1,6 @@
 // Signer page: the manager rates + signs, then the employee reviews + signs.
-import { renderDoc, sigPad, esc, SCALE, DECISIONS } from "./appraisal-doc.js";
+import { renderDoc, sigPad, esc, SCALE, DECISIONS, STARS, isAccor } from "./appraisal-doc.js";
+import { ACCOR_GROUPS, REFLECT } from "./appraisal-criteria.js";
 
 const $ = (s, r = document) => r.querySelector(s);
 const view = $("#sv");
@@ -9,7 +10,7 @@ async function load() {
   const r = await fetch("/api/sign?token=" + encodeURIComponent(tok));
   const d = await r.json().catch(() => ({}));
   if (!r.ok) return fail(d.error || "تعذر فتح الرابط");
-  if (d.status === "completed" || (d.role === "manager" && d.status !== "manager")) return done(d);
+  if (d.done || d.status === "completed" || (d.role === "manager" && d.status !== "manager")) return done();
   if (d.role === "employee" && d.status === "manager") return fail("التقييم لسا عند المدير المباشر — بيوصلك الرابط بعد ما يوقّع");
   d.role === "manager" ? managerForm(d) : employeeForm(d);
 }
@@ -18,8 +19,10 @@ function fail(msg) {
   view.innerHTML = `<div class="card sign-msg"><div class="big">⚠️</div><h2>${esc(msg)}</h2></div>`;
 }
 
-function done(d, extra = "") {
-  view.innerHTML = `${extra}<div class="no-print sign-tools"><button class="btn ghost" data-act="print">🖨 طباعة / حفظ PDF</button></div>${renderDoc(d)}`;
+// A signed link shows no form: the signed copy is kept in the HR system, for signed-in users only.
+function done(title = "تم التوقيع ✔") {
+  view.innerHTML = `<div class="card sign-msg"><div class="big">✅</div><h2>${esc(title)}</h2>
+    <p>النموذج محفوظ لدى الموارد البشرية — The signed form is kept by HR.</p></div>`;
 }
 
 function info(d) {
@@ -42,23 +45,50 @@ function sigBlock(label, name) {
     <button class="btn big-btn" id="ssend">✍️ اعتماد وتوقيع / Sign &amp; submit</button></div>`;
 }
 
+// Accor form helpers: the «reflect» prompts, and one card per competency group.
+const enS = (t) => (t ? `<small class="en" dir="ltr">${esc(t)}</small>` : "");
+const reflectBox = () => `<div class="card ac-reflect">${REFLECT.map(([ar, en], i) => (i ? `<span>• ${esc(ar)}${enS(en)}</span>` : `<b>${esc(ar)}${enS(en)}</b>`)).join("")}</div>`;
+const noteBox = (id, ph) => `<textarea class="input ac-in" data-n="${id}" rows="2" maxlength="1000" placeholder="${esc(ph)}"></textarea>`;
+const notesFrom = () => Object.fromEntries([...view.querySelectorAll("[data-n]")].map((t) => [t.dataset.n, t.value.trim()]).filter(([, v]) => v));
+function accorCards(d, withRate) {
+  const groups = [...new Set(d.criteria.map((c) => c.group))];
+  let i = 0;
+  return groups.map((g) => `<div class="card"><h3>${esc(ACCOR_GROUPS[g]?.[0] || "")} <small class="muted">${esc(ACCOR_GROUPS[g]?.[1] || "")}</small></h3>
+    ${d.criteria.filter((c) => c.group === g).map((c) => `<div class="acrit"><div class="crit-t"><b>${++i}. ${esc(c.ar)}</b>${enS(c.en)}
+        <p class="ac-d">${esc(c.d_ar || "")}${enS(c.d_en)}</p>
+        <details class="ac-b"><summary>السلوكيات الإرشادية / Indicative behaviours</summary><ul>${(c.b_ar || []).map((b, k) => `<li>${esc(b)}${enS(c.b_en?.[k])}</li>`).join("")}</ul></details></div>
+      ${withRate ? `<div class="rate stars4" data-c="${c.id}">${[1, 2, 3, 4].map((n) => `<button type="button" data-v="${n}" title="${esc(STARS[n][0])} — ${esc(STARS[n][1])}">${"★".repeat(n)}<small>${esc(STARS[n][2])}</small></button>`).join("")}</div>
+        ${noteBox(c.id, "تعليق المقيّم (اختياري) / Reviewer comment")}` : noteBox(c.id, "تعليقك على هذه الكفاءة (اختياري) / Your comment")}</div>`).join("")}</div>`).join("");
+}
+
 function managerForm(d) {
+  const accor = isAccor(d.criteria);
+  const legend = `<div class="ac-legend">${STARS.slice(1).map((x, n) => `<span><b>${"★".repeat(n + 1)}</b> ${esc(x[0])}${enS(x[1])}</span>`).join("")}</div>`;
   view.innerHTML = `${info(d)}
-    <div class="card"><h3>قيّم الموظف (1 = ضعيف … 5 = ممتاز)</h3><p class="muted small" style="margin-top:0">Rate each criterion from 1 (weak) to 5 (excellent)</p>
+    ${accor ? `${reflectBox()}<div class="card"><h3>قيّم كل كفاءة بالنجوم (1 – 4)</h3><p class="muted small" style="margin-top:0">Rate each competency from 1 to 4 stars</p>${legend}</div>
+      ${accorCards(d, true)}
+      <div class="card"><div class="live" id="live">التقييم العام: —</div>
+        <label class="lbl">التقييم العام — تعليق المقيّم / Overall comments<textarea class="input" id="cmt" rows="3" maxlength="2000"></textarea></label>
+        <label class="lbl">مزيد من التعليقات / الدعم المطلوب — Further comments / support required${noteBox("support", "")}</label>
+        <label class="lbl">أهداف قصيرة المدى للموظف لنقطة التحقق التالية — Short-term goals for the next check point${noteBox("goals", "")}</label></div>`
+    : `<div class="card"><h3>قيّم الموظف (1 = ضعيف … 5 = ممتاز)</h3><p class="muted small" style="margin-top:0">Rate each criterion from 1 (weak) to 5 (excellent)</p>
       ${d.criteria.map((c, i) => `<div class="crit"><div class="crit-t"><b>${i + 1}. ${esc(c.ar)}</b><small>${esc(c.en)} • الوزن ${c.w}</small></div>
         <div class="rate" data-c="${c.id}">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-v="${n}" title="${esc(SCALE[n])}">${n}<small>${esc(SCALE[n])}</small></button>`).join("")}</div></div>`).join("")}
-      <div class="live" id="live">النتيجة: —</div></div>
+      <div class="live" id="live">النتيجة: —</div></div>`}
     <div class="card"><h3>قرار تجديد العقد / Contract renewal</h3>
       <div class="decs">${Object.entries(DECISIONS).map(([k, [ar, en]]) => `<label class="dec ${k}"><input type="radio" name="dec" value="${k}"><b>${esc(ar)}</b><small>${esc(en)}</small></label>`).join("")}</div>
       <label class="lbl" id="noteL">السبب / الشروط (مطلوب لعدم التجديد أو التجديد المشروط)<textarea class="input" id="note" rows="2"></textarea></label>
-      <label class="lbl">ملاحظات المدير / Comments<textarea class="input" id="cmt" rows="3"></textarea></label></div>
-    ${sigBlock("توقيع المدير المباشر / Manager signature", d.manager_name)}`;
+      ${accor ? "" : `<label class="lbl">ملاحظات المدير / Comments<textarea class="input" id="cmt" rows="3"></textarea></label>`}</div>
+    ${sigBlock(accor ? "توقيع المقيّم / Reviewer signature" : "توقيع المدير المباشر / Manager signature", d.manager_name)}`;
   const scores = {};
   const live = () => {
     let pts = 0, n = 0;
-    for (const c of d.criteria) if (scores[c.id]) { pts += (c.w * scores[c.id]) / 5; n++; }
+    for (const c of d.criteria) if (scores[c.id]) { pts += (c.w * scores[c.id]) / (c.max || 5); n++; }
     const pct = Math.round((pts / d.max_total) * 1000) / 10;
-    $("#live").textContent = n === d.criteria.length ? `النتيجة: ${pct}%  (${Math.round(pts * 10) / 10} / ${d.max_total})` : `قيّمت ${n} من ${d.criteria.length}`;
+    const avg = accor && n ? Math.round((Object.values(scores).reduce((a, b) => a + b, 0) / n) * 10) / 10 : 0;
+    $("#live").textContent = n === d.criteria.length
+      ? (accor ? `التقييم العام / Overall: ${avg} / 4 ★  —  ${pct}%` : `النتيجة: ${pct}%  (${Math.round(pts * 10) / 10} / ${d.max_total})`)
+      : `قيّمت ${n} من ${d.criteria.length}`;
   };
   view.querySelectorAll(".rate").forEach((g) => g.addEventListener("click", (ev) => {
     const b = ev.target.closest("button"); if (!b) return;
@@ -68,7 +98,7 @@ function managerForm(d) {
   }));
   wireSign((body) => {
     const dec = view.querySelector('input[name="dec"]:checked');
-    return { ...body, scores, decision: dec?.value, decision_note: $("#note").value, comment: $("#cmt").value };
+    return { ...body, scores, decision: dec?.value, decision_note: $("#note").value, comment: $("#cmt").value, notes: accor ? notesFrom() : null };
   }, (out) => {
     const link = `${location.origin}/sign.html?t=${encodeURIComponent(out.employee_token)}`;
     const msg = `السلام عليكم، نرجو الاطلاع على تقييم الأداء وقرار تجديد العقد والتوقيع عليه عبر الرابط:\n${link}`;
@@ -83,21 +113,23 @@ function managerForm(d) {
 }
 
 function employeeForm(d) {
+  const accor = isAccor(d.criteria);
   view.innerHTML = `<div class="card sign-note">اطّلع على تقييمك وقرار تجديد العقد أدناه، ثم وقّع للعلم والاستلام. توقيعك يعني الاطلاع وليس بالضرورة الموافقة — تقدر تكتب ملاحظاتك.</div>
     ${renderDoc(d)}
+    ${accor ? `${reflectBox()}<div class="card sign-note">عمود الموظف (Heartist) في النموذج: اكتب رأيك في كل كفاءة إذا حاب — كله اختياري. / The Heartist column: add your view on each competency (optional).</div>
+      ${accorCards(d, false)}
+      <div class="card"><label class="lbl">مزيد من التعليقات / الدعم المطلوب — Further comments / support required${noteBox("support", "")}</label>
+        <label class="lbl">أهدافك قصيرة المدى لنقطة التحقق التالية — Your short-term goals for the next check point${noteBox("goals", "")}</label></div>` : ""}
     <div class="card"><h3>رغبتك في تجديد العقد / Your contract renewal</h3>
       <div class="decs"><label class="dec renew"><input type="radio" name="wish" value="renew"><b>أرغب في تجديد عقد عملي</b><small>I wish to renew my employment contract</small></label>
         <label class="dec not_renew"><input type="radio" name="wish" value="not_renew"><b>لا أرغب في تجديد عقد عملي</b><small>I do not wish to renew my employment contract</small></label></div>
-      <label class="lbl">ملاحظات الموظف (اختياري) / Your comments<textarea class="input" id="cmt" rows="3"></textarea></label></div>
-    ${sigBlock("توقيع الموظف / Employee signature", d.employee.name_ar)}`;
+      <label class="lbl">${accor ? "التقييم العام — تعليق الموظف (اختياري) / Overall — your comments" : "ملاحظات الموظف (اختياري) / Your comments"}<textarea class="input" id="cmt" rows="3"></textarea></label></div>
+    ${sigBlock(accor ? "توقيع الموظف / Signature Heartist" : "توقيع الموظف / Employee signature", d.employee.name_ar)}`;
   wireSign((body) => {
     const w = view.querySelector('input[name="wish"]:checked')?.value;
     if (!w) { $("#serr").textContent = "اختر رغبتك في تجديد العقد — Choose whether you wish to renew"; return null; }
-    return { ...body, wish: w, comment: $("#cmt").value };
-  }, async () => {
-    const r = await fetch("/api/sign?token=" + encodeURIComponent(tok));
-    done(await r.json(), `<div class="card sign-msg"><div class="big">✅</div><h2>شكرًا — تم التوقيع وحُفظ النموذج لدى الموارد البشرية</h2></div>`);
-  });
+    return { ...body, wish: w, comment: $("#cmt").value, notes: accor ? notesFrom() : null };
+  }, () => done("شكرًا — تم التوقيع / Thank you, signed"));
 }
 
 function wireSign(build, after) {
@@ -126,4 +158,3 @@ function wireSign(build, after) {
 
 load().catch((e) => fail(e.message));
 
-document.addEventListener("click", (e) => { if (e.target.closest('[data-act="print"]')) window.print(); });
