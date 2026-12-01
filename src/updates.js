@@ -64,6 +64,8 @@ function table(ws, must) {
 const TYPES = [
   { key: "main", label: "ملف الموظفين والعمالة الرئيسي", test: (names) => names.includes("بيانات الموظفين") },
   { key: "master", label: "ملف البيانات الرئيسي (Master Data)", test: (names) => names.some((n) => /^active$/i.test(n.trim())) && names.some((n) => /^casual$/i.test(n.trim())) },
+  { key: "gosi_left", label: "التأمينات — المشتركين غير النشطين", test: (names, hdr) => names.some((n) => /المشتركين غير النشطين/.test(n)) || (hdr.includes("الاجر الخاضع للاشتراك") && hdr.includes("تاريخ المغادرة")) },
+  { key: "gosi", label: "التأمينات — المشتركين النشطين", test: (names, hdr) => names.some((n) => /المشتركين النشطين/.test(n) && !/غير/.test(n)) || hdr.includes("الاجر الخاضع للاشتراك") },
   { key: "fixes", label: "تصحيحات يدوية", test: (names, hdr) => names.some((n) => n.trim() === "تصحيحات") || (hdr.includes("الإجراء") && hdr.includes("رقم الهوية")) },
   { key: "contracts", label: "العقود (قوى)", test: (_, hdr) => hdr.includes("Contract status") },
   { key: "casual", label: "العمالة المؤقتة (Casual)", test: (_, hdr, first) => /CASUAL LIST/i.test(first) },
@@ -772,6 +774,74 @@ H.fixes = async (db, wb) => {
 };
 
 H.tasks = async () => ({ summary: "هذا تصدير المتابعات من الموقع نفسه — ما يحتاج استيراد", changes: [] });
+
+// ---------- GOSI (التأمينات الاجتماعية): the monthly subscriber lists ----------
+// Only permanent staff are checked — contract labour is on other companies' GOSI.
+const gosiRows = (wb) => table(wb.Sheets[wb.SheetNames[0]], "رقم الهوية").rows
+  .map((r) => ({ ...r, id: String(r["رقم الهوية"] ?? "").replace(/\D/g, "") }))
+  .filter((r) => /^[12]\d{9}$/.test(r.id));
+const money = (v) => { const n = Number(String(v ?? "").replace(/[^\d.]/g, "")); return v === null || v === undefined || v === "" || !Number.isFinite(n) ? null : n; };
+
+// Active subscribers: mark each employee registered / not registered, list anyone GOSI has that we don't,
+// and point out contribution wages that differ from basic + housing in the system (report only).
+H.gosi = async (db, wb) => {
+  const list = gosiRows(wb);
+  const byId = new Map(list.map((r) => [r.id, r]));
+  const map = await people(db);
+  const pay = new Map((await db.query("SELECT id_no, basic_salary, housing FROM employees WHERE kind = 'staff'")).map((r) => [String(r.id_no), r]));
+  const out = [];
+  let ok = 0, missing = 0, wages = 0;
+  for (const e of [...map.values()].filter((x) => x.kind === "staff" && x.status !== "left")) {
+    const g = byId.get(e.id_no);
+    const mark = g ? "✔" : "✖";
+    if ((e.platform || {}).gosi !== mark) await setPlatform(db, e, { gosi: mark });
+    if (!g) {
+      missing++;
+      out.push(`⚠️ ${nm(e)} (${e.id_no}) غير مسجل في التأمينات`);
+      await addTask(db, "platform", "غير مسجل في التأمينات", nm(e), e.id_no, "مو موجود في قائمة المشتركين النشطين");
+      continue;
+    }
+    ok++;
+    const p = pay.get(e.id_no), gw = money(g["الاجر الخاضع للاشتراك"]), basic = money(p?.basic_salary);
+    if (gw !== null && basic !== null) {
+      const sys = basic + (money(p.housing) ?? 0);
+      if (Math.abs(sys - gw) >= 1) { wages++; out.push(`💰 ${nm(e)} (${e.id_no}): أجر التأمينات ${gw} — في النظام ${sys} (أساسي + سكن)`); }
+    }
+  }
+  for (const r of list) {
+    const e = map.get(r.id);
+    if (e && e.kind === "staff" && e.status !== "left") continue;
+    out.push(`❔ ${txt(r["اسم المشترك"]) || r.id} (${r.id}) مسجل في التأمينات وهو مو موظف دائم عندنا${e && e.kind !== "staff" ? " (مسجل عندنا مع العمالة)" : ""} — راجع`);
+  }
+  const saudi = list.filter((r) => /سعود/.test(String(r["الجنسية"] || ""))).length;
+  return {
+    summary: `${list.length} مشترك • ${saudi} سعودي • ${list.length - saudi} غير سعودي • ✔ ${ok} موظف مسجل${missing ? ` • ⚠️ ${missing} غير مسجلين` : ""}${wages ? ` • 💰 ${wages} أجر مختلف` : ""}`,
+    changes: out,
+  };
+};
+
+// Subscribers who left: flag anyone GOSI shows as gone who is still active here (never deletes — use «حذف»).
+// Someone who left and was hired again (joined after the leaving date) is not flagged.
+H.gosi_left = async (db, wb) => {
+  const list = gosiRows(wb);
+  const map = await people(db);
+  const joined = new Map((await db.query("SELECT id_no, join_date FROM employees")).map((r) => [String(r.id_no), anyDate(r.join_date)]));
+  const today = new Date().toISOString().slice(0, 10);
+  const out = [];
+  let still = 0;
+  for (const r of list) {
+    const e = map.get(r.id);
+    const left = anyDate(r["تاريخ المغادرة"]);
+    if (!e || e.kind !== "staff" || e.status === "left" || !left || left > today) continue;
+    if (joined.get(r.id) && joined.get(r.id) > left) continue;
+    still++;
+    const why = txt(r["سبب الترك"]) || txt(r["ترك السبب"]) || "";
+    out.push(`⚠️ ${nm(e)} (${r.id}) مغادر في التأمينات بتاريخ ${left}${why ? ` — ${why}` : ""} وهو للحين في النظام`);
+    if ((e.platform || {}).gosi !== "✖") await setPlatform(db, e, { gosi: "✖" });
+    await addTask(db, "platform", "مغادر في التأمينات — راجع حذفه", nm(e), r.id, `${left}${why ? ` — ${why}` : ""}`);
+  }
+  return { summary: `${list.length} مشترك غير نشط${still ? ` • ⚠️ ${still} للحين في النظام` : " • ✔ ما فيه أحد منهم للحين في النظام"}`, changes: out };
+};
 
 export async function applyUpdateFile(db, wb, type) {
   const res = await H[type.key](db, wb);
