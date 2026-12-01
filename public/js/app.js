@@ -1727,7 +1727,7 @@ PAGES.movements = () => {
 };
 
 // ================= APPRAISALS (e-signature) =================
-const signLink = (tok) => `${location.origin}/sign.html?t=${encodeURIComponent(tok)}`;
+const signLink = (tok) => `${location.origin}/s/${encodeURIComponent(tok)}`;
 const aprPill = (s) => `<span class="pill ${s === "completed" ? "s-ok" : s === "employee" ? "s-info" : "s-near"}">${esc(APR_STATUS[s]?.[L() === "en" ? 1 : 0] || s)}</span>`;
 const bil = (m, k) => (m[k] ? m[k][L() === "en" ? 1 : 0] : "—");
 

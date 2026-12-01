@@ -48,8 +48,10 @@ export function computeTotal(scores, list = CRITERIA) {
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), { status, headers: { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" } });
 
+// 96 random bits → 16 URL-safe characters (short signing links: /s/<token>).
+export const TOKEN_RE = /^[A-Za-z0-9_-]{16,64}$/;
 function token() {
-  const b = crypto.getRandomValues(new Uint8Array(24));
+  const b = crypto.getRandomValues(new Uint8Array(12));
   return btoa(String.fromCharCode(...b)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
 }
 const SIG_RE = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/;
@@ -68,7 +70,7 @@ const iso = (v) => (v instanceof Date ? v.toISOString() : v);
 
 // Public view of an appraisal for a signer (no ID numbers, no salary).
 async function byToken(db, tok) {
-  if (!tok || tok.length < 20) return null;
+  if (!tok || !TOKEN_RE.test(tok)) return null;
   const r = await db.query(
     `SELECT a.*, e.name_ar, e.name_en, e.job_title, e.department, e.join_date, e.emp_no,
             c.issue_date AS contract_start, c.expiry_date AS contract_end
@@ -103,7 +105,7 @@ function publicView(a) {
 }
 
 // A new appraisal waiting for the manager, with the criteria of the employee's department (or the set chosen).
-export async function createAppraisal(db, { employee_id, manager_name, manager_title, period, criteria_set, created_by }) {
+export async function createAppraisal(db, { employee_id, manager_name, manager_title, period, criteria_set, created_by, tok }) {
   const e = (await db.query("SELECT department, job_title FROM employees WHERE id = $1", [employee_id]))[0];
   if (!e) return null;
   const setKey = CRITERIA_SETS[criteria_set] ? criteria_set : DEFAULT_SET;
@@ -111,7 +113,7 @@ export async function createAppraisal(db, { employee_id, manager_name, manager_t
     `INSERT INTO appraisals (employee_id, period, manager_name, manager_title, status, token_mgr, expires_at, created_by, criteria, criteria_set)
      VALUES ($1,$2,$3,$4,'manager',$5, now() + interval '30 days', $6, $7, $8) RETURNING id, token_mgr`,
     [employee_id, String(period || "").slice(0, 60) || null, String(manager_name).trim().slice(0, 120), String(manager_title || "").slice(0, 120) || null,
-      token(), created_by || null, JSON.stringify(CRITERIA_SETS[setKey].criteria), setKey]
+      tok && TOKEN_RE.test(tok) ? tok : token(), created_by || null, JSON.stringify(CRITERIA_SETS[setKey].criteria), setKey]
   );
   return r[0];
 }
