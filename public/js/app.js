@@ -1773,7 +1773,8 @@ function shareLink(id, tok, stage) {
       <input class="input" readonly value="${esc(link)}" style="direction:ltr" id="lnk">
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px">
         <button class="btn" id="lcp">📋 ${esc(t("apr.copy"))}</button>
-        <a class="btn ghost" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">💬 WhatsApp</a>
+        <a class="btn ghost" target="_blank" rel="noopener" href="https://wa.me/${stage === "employee" ? waNum(e?.mobile) : ""}?text=${encodeURIComponent(msg)}">💬 WhatsApp${stage === "employee" && waNum(e?.mobile) ? ` <bdi dir="ltr">${esc(e.mobile)}</bdi>` : ""}</a>
+        ${stage === "employee" && waNum(e?.mobile) ? `<a class="btn ghost" href="sms:+${waNum(e.mobile)}?&body=${encodeURIComponent(msg)}">✉️ SMS</a>` : ""}
         <a class="btn ghost" href="mailto:?subject=${encodeURIComponent((L() === "en" ? "Performance appraisal & contract renewal — " : "تقييم الأداء وتجديد العقد — ") + empName(e))}&body=${encodeURIComponent(msg)}">✉️ ${esc(t("apr.email"))}</a>
         <a class="btn ghost" target="_blank" rel="noopener" href="${esc(link)}">↗ ${esc(t("apr.open"))}</a>
         ${canEdit() ? `<button class="btn ghost" id="lnew">↻ ${esc(t("apr.renew"))}</button>` : ""}
@@ -1782,6 +1783,38 @@ function shareLink(id, tok, stage) {
   $("#lnew", m.root)?.addEventListener("click", async () => {
     try { const o = await api("/api/appraisals", { method: "PUT", body: { id } }); m.close(); await refresh(); shareLink(id, o.token_mgr || o.token_emp, stage); } catch (err) { toast(err.message, true); }
   });
+}
+
+// Saudi mobile → international digits for wa.me / sms: (05XXXXXXXX, 5XXXXXXXX, 9665XXXXXXXX → 9665XXXXXXXX).
+const waNum = (m) => { const d = String(m || "").replace(/\D/g, "").replace(/^00/, "").replace(/^966/, "").replace(/^0/, ""); return /^5\d{8}$/.test(d) ? "966" + d : ""; };
+// Short bilingual message asking the employee to review and sign.
+const empSignMsg = (e, link) => {
+  const ar = e?.name_ar || e?.name_en || "", en = e?.name_en || e?.name_ar || "";
+  return `السلام عليكم ${ar}، تقييم أدائك وقرار تجديد عقدك جاهز للاطلاع والتوقيع:\n${link}\n\nDear ${en}, your performance appraisal & contract renewal is ready to review and sign:\n${link}\n— الموارد البشرية، نوفوتيل المدينة / HR, Novotel Al Madinah`;
+};
+// Every appraisal waiting for the employee: name, mobile, link, and WhatsApp / SMS straight to their number.
+function employeeMessages() {
+  const list = (D.appraisals || []).filter((a) => a.status === "employee" && a.token_emp && EMP.has(a.employee_id))
+    .sort((x, y) => String(x.manager_name || "").localeCompare(String(y.manager_name || "")) || empName(EMP.get(x.employee_id)).localeCompare(empName(EMP.get(y.employee_id))));
+  if (!list.length) return toast(t("apr.none"), true);
+  const rows = list.map((a) => { const e = EMP.get(a.employee_id), link = signLink(a.token_emp); return { a, e, link, num: waNum(e?.mobile), msg: empSignMsg(e, link) }; });
+  const all = rows.map((r, i) => `${i + 1}. ${empName(r.e)} — ${r.e?.mobile || "—"}\n${r.link}`).join("\n\n");
+  let group = "";
+  const m = modal(`<header><h3>📱 ${esc(t("apr.empmsg"))} (${rows.length})</h3><button class="x" data-close>×</button></header>
+    <div class="body"><p class="muted" style="margin-top:0">${esc(t("apr.empmsg.t"))}</p>
+      <div style="margin-bottom:10px"><button class="btn" id="emAll">📋 ${esc(t("apr.empmsg.all"))}</button></div>
+      <div class="tbl compact"><table class="em-tbl"><thead><tr><th>${esc(f("employee_id"))}</th><th>${esc(t("apr.mobile"))}</th><th></th></tr></thead><tbody>
+      ${rows.map((r, i) => {
+        const g = r.a.manager_name !== group ? `<tr class="em-grp"><td colspan="3">${esc(r.a.manager_name || "")}</td></tr>` : "";
+        group = r.a.manager_name;
+        return `${g}<tr><td><b>${esc(empName(r.e))}</b><br><small class="muted">${esc(r.e?.job_title || "")}</small></td>
+          <td><bdi dir="ltr">${esc(r.e?.mobile || "—")}</bdi></td>
+          <td style="white-space:nowrap">${r.num ? `<a class="btn sm" target="_blank" rel="noopener" href="https://wa.me/${r.num}?text=${encodeURIComponent(r.msg)}">💬 WhatsApp</a>
+            <a class="btn ghost sm" href="sms:+${r.num}?&body=${encodeURIComponent(r.msg)}">✉️ SMS</a>` : `<span class="pill s-near">${esc(t("apr.nomobile"))}</span>`}
+            <button class="btn ghost sm" data-cp="${i}">📋</button></td></tr>`;
+      }).join("")}</tbody></table></div></div>`, "wide");
+  $("#emAll", m.root).onclick = () => { navigator.clipboard?.writeText(all); toast("✔ " + t("apr.copied")); };
+  m.root.querySelectorAll("[data-cp]").forEach((b) => (b.onclick = () => { navigator.clipboard?.writeText(rows[+b.dataset.cp].msg); toast("✔ " + t("apr.copied")); }));
 }
 
 // One message to a manager with every appraisal link waiting for him (email, WhatsApp or copy).
@@ -1889,11 +1922,12 @@ PAGES.appraisals = () => {
       <div class="card kpi green"><div class="l">${esc(bil(DECISIONS, "renew"))}</div><div class="v num">${n((a) => a.decision === "renew")}</div></div>
       <div class="card kpi red"><div class="l">${esc(bil(DECISIONS, "not_renew"))} / ${esc(bil(DECISIONS, "renew_conditional"))}</div><div class="v num">${n((a) => a.decision && a.decision !== "renew")}</div></div>
     </div>
-    ${canEdit() && all.some((a) => a.status === "manager" && a.token_mgr) ? `<div class="no-print" style="margin:-4px 0 12px"><button class="btn ghost" id="mgrMail" title="${esc(t("apr.mgrmail.t"))}">✉️ ${esc(t("apr.mgrmail"))}</button></div>` : ""}
+    ${canEdit() && all.some((a) => (a.status === "manager" && a.token_mgr) || (a.status === "employee" && a.token_emp)) ? `<div class="no-print" style="margin:-4px 0 12px;display:flex;gap:8px;flex-wrap:wrap">${all.some((a) => a.status === "manager" && a.token_mgr) ? `<button class="btn ghost" id="mgrMail" title="${esc(t("apr.mgrmail.t"))}">✉️ ${esc(t("apr.mgrmail"))}</button>` : ""}${all.some((a) => a.status === "employee" && a.token_emp) ? `<button class="btn ghost" id="empMsg" title="${esc(t("apr.empmsg.t"))}">📱 ${esc(t("apr.empmsg"))}</button>` : ""}</div>` : ""}
     <div class="tabs no-print">${["all", "open", "done"].map((k) => `<button data-t="${k}" class="${tab === k ? "on" : ""}">${esc(t("apr.t." + k))}</button>`).join("")}</div>
     <div class="card">${aprTable(rows)}</div>`;
   $("#addApr")?.addEventListener("click", () => newAppraisal(""));
   $("#mgrMail")?.addEventListener("click", managerMail);
+  $("#empMsg")?.addEventListener("click", employeeMessages);
   $$("[data-t]").forEach((b) => b.addEventListener("click", () => { tableState.aprTab = b.dataset.t; route(); }));
   bindApr($("#view"));
 };

@@ -650,3 +650,7 @@ table.rn mark { background: #fff2a8; padding: 0 3px; }
 
 /* English lines inside the Arabic Accor form: their own direction, right-aligned under the Arabic. */
 small.en { display: block; text-align: right; unicode-bidi: isolate; }
+
+/* Employee signing messages */
+.em-tbl td { vertical-align: middle; }
+.em-tbl .em-grp td { background: var(--surface-2); font-weight: 700; color: var(--brand); }
