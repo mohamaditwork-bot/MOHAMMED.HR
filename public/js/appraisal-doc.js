@@ -71,8 +71,8 @@ function renderAccor(v) {
   const sigBox = (title, sig, name, at) => `<div class="ad-sig"><div class="ad-sig-t">${title}</div>
     ${sig ? `<img src="${esc(sig)}" alt="signature">` : `<div class="ad-sig-empty">—</div>`}
     <div><b>${esc(name || "")}</b></div><div class="small muted">${esc(dt(at))}</div></div>`;
-  const rated = v.criteria.filter((c) => Number(v.scores?.[c.id]));
-  const avg = rated.length ? Math.round((rated.reduce((a, c) => a + Number(v.scores[c.id]), 0) / rated.length) * 10) / 10 : null;
+  const avgOf = (list) => { const r = list.filter((c) => Number(v.scores?.[c.id])); return r.length ? Math.round((r.reduce((a, c) => a + Number(v.scores[c.id]), 0) / r.length) * 10) / 10 : null; };
+  const avg = avgOf(v.criteria.filter((c) => c.group !== "job")), jobAvg = avgOf(v.criteria.filter((c) => c.group === "job"));
   let group = "";
   const rows = v.criteria.map((c) => {
     const g = c.group !== group ? `<tr class="ac-grp"><td colspan="3">${esc(ACCOR_GROUPS[c.group]?.[0] || "")} <small>${esc(ACCOR_GROUPS[c.group]?.[1] || "")}</small></td></tr>` : "";
@@ -82,7 +82,7 @@ function renderAccor(v) {
       <td>${n ? `${stars(n)}<small class="ac-lvl">${esc(STARS[n][0])}${enS(STARS[n][1])}</small>` : "—"}${note(mn[c.id])}</td><td>${note(en[c.id]) || '<span class="muted">—</span>'}</td></tr>`;
   }).join("");
   return `<div class="report-doc appraisal-doc accor-doc">
-    <div class="report-head"><img src="/logo-navy.png" alt="Novotel"><div><b>محادثة التحقق في الفترة التجريبية — قادة المستقبل</b><span>Probationary Check Point Discussion — Future Leaders</span></div>
+    <div class="report-head"><img src="/logo-navy.png" alt="Novotel"><div><b>محادثة التحقق في الفترة التجريبية — قادة المستقبل</b><span>Probationary Check Point Discussion — Future Leaders${v.criteria_name ? ` • ${esc(v.criteria_name)}` : ""}</span></div>
       <div class="rmeta">${v.id ? `رقم النموذج: AP-${esc(v.id)}<br>` : ""}الفترة / Period: <b>${esc(v.period || "—")}</b></div></div>
     <table class="rtable ad-info"><tbody>
       <tr><th>اسم الموظف / Heartist name</th><td>${esc(e.name_ar || "")}${e.name_en && e.name_en !== e.name_ar ? `<br><small>${esc(e.name_en)}</small>` : ""}</td><th>تاريخ المحادثة / Date of discussion</th><td>${day(v.manager_signed_at)}</td></tr>
@@ -94,7 +94,7 @@ function renderAccor(v) {
     <table class="rtable ac-table"><thead><tr><th>الكفاءة / Criteria</th><th>المقيّم / Reviewer</th><th>الموظف / Heartist</th></tr></thead><tbody>
       ${rows}
       <tr class="ac-sum"><th class="ac-c">التقييم العام${enS("Overall")}</th>
-        <td>${avg != null ? `${stars(Math.round(avg))} <b><bdi dir="ltr">${avg} / 4</bdi></b> • <bdi dir="ltr">${esc(v.total ?? "")}%</bdi>${GRADES[v.grade] ? ` • ${esc(GRADES[v.grade][0])} / ${esc(GRADES[v.grade][1])}` : ""}` : "—"}${note(v.manager_comment)}</td><td>${note(v.employee_comment) || '<span class="muted">—</span>'}</td></tr>
+        <td>${avg != null ? `<div class="ac-ov">${jobAvg != null ? "<span>أكور / Accor</span>" : ""}${stars(Math.round(avg))} <b><bdi dir="ltr">${avg} / 4</bdi></b></div>${jobAvg != null ? `<div class="ac-ov"><span>معايير الوظيفة / Job</span>${stars(Math.round(jobAvg))} <b><bdi dir="ltr">${jobAvg} / 4</bdi></b></div>` : ""}<div class="ac-ov"><b><bdi dir="ltr">${esc(v.total ?? "")}%</bdi></b>${GRADES[v.grade] ? ` — ${esc(GRADES[v.grade][0])} / ${esc(GRADES[v.grade][1])}` : ""}</div>` : "—"}${note(v.manager_comment)}</td><td>${note(v.employee_comment) || '<span class="muted">—</span>'}</td></tr>
       <tr><th class="ac-c">مزيد من التعليقات / الدعم المطلوب${enS("Further comments / support required")}</th><td>${note(mn.support) || "—"}</td><td>${note(en.support) || '<span class="muted">—</span>'}</td></tr>
       <tr><th class="ac-c">أهداف قصيرة المدى لنقطة التحقق التالية${enS("Short-term goals for the Heartist — next check point")}</th><td>${note(mn.goals) || "—"}</td><td>${note(en.goals) || '<span class="muted">—</span>'}</td></tr>
     </tbody></table>

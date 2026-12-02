@@ -8,6 +8,7 @@ const GROOM = (w = 10) => ({ id: "grooming", ar: "المظهر الشخصي وا
 // with the reference guide's indicative behaviours. Each counts equally (points = stars / 4).
 export const ACCOR_GROUPS = {
   myself: ["قيادة نفسي", "Leading myself"], others: ["قيادة الآخرين", "Leading others"], business: ["قيادة الأعمال", "Leading the business"],
+  job: ["المعايير الفنية للوظيفة", "Job-specific criteria"],
 };
 export const STARS = [null,
   ["لم تُلاحظ السلوكيات المطلوبة للكفاءة", "Required competency behaviours not observed", "غير ملاحظة"],
@@ -273,3 +274,25 @@ export function setFor(department, jobTitle) {
 }
 
 export const totalWeight = (criteria) => criteria.reduce((s, c) => s + c.w, 0);
+
+// «Accor + department» forms: the 7 Accor competencies (50%) followed by the department's own job criteria (50%),
+// all rated 1–4 stars. Departments without guest contact get «Internal customer focus» instead of «Guest focus».
+const INTERNAL_FOCUS = AC("internal_focus", "business", "التركيز على العميل الداخلي", "Internal customer focus",
+  "يضع زملاءه والأقسام التي يخدمها في قلب عمله، ويجعل احتياجاتهم محور أداء مسؤولياته وحل المشكلات، لأن خدمتهم تنعكس على تجربة الضيف.",
+  "Places colleagues and the departments they serve at the heart of their work, making their needs a primary focus in fulfilling responsibilities and resolving issues — because it shapes the Guest experience.",
+  ["يستجيب لطلبات الأقسام الأخرى بسرعة ويتابعها حتى تُنجز", "يلتزم بالجودة والمواعيد المتفق عليها في عمله للآخرين", "يتواصل بوضوح عن حالة الطلبات والمشكلات ويقترح حلولًا", "يفهم كيف يؤثر عمله على تجربة الضيف ويتصرف على هذا الأساس"],
+  ["Responds quickly to requests from other departments and follows them through to completion", "Delivers the agreed quality and timelines in the work they do for others", "Communicates clearly on request status and issues, and proposes solutions", "Understands how their work affects the Guest experience and acts accordingly"]);
+export const BACK_OF_HOUSE = new Set(["kitchen", "stewarding", "engineering", "finance", "hr", "it"]);
+const DUPLICATES = new Set(["teamwork", "initiative", "communication", "guest", "internal"]); // already covered by Accor
+for (const [key, set] of Object.entries(CRITERIA_SETS)) {
+  if (set.accor) continue;
+  const accor = ACCOR.criteria.map((c) => (c.id === "guest_focus" && BACK_OF_HOUSE.has(key) ? INTERNAL_FOCUS : c)).map((c) => ({ ...c, w: 50 / 7 }));
+  const job = set.criteria.filter((c) => !DUPLICATES.has(c.id));
+  const sum = job.reduce((t, c) => t + c.w, 0);
+  CRITERIA_SETS[`accor_${key}`] = {
+    ar: `قادة المستقبل (أكور) + ${set.ar}`, en: `Accor Future Leaders + ${set.en}`, accor: true, dept: key,
+    criteria: [...accor, ...job.map((c) => ({ ...c, group: "job", max: 4, w: (c.w * 50) / sum }))],
+  };
+}
+// The form a new appraisal gets: Accor + the employee's department criteria.
+export const defaultSetFor = (department, jobTitle) => `accor_${setFor(department, jobTitle)}`;

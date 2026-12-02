@@ -11,7 +11,7 @@ import { detectWorkbook, applyUpdateFile, natAr, addLeftIds } from "./updates.js
 import { signRoute, appraisalsRoute } from "./appraisals.js";
 import { toTrash, trashRoute } from "./trash.js";
 import { renewContracts, generalManager, RENEW_BASIS } from "./renewals.js";
-import { CRITERIA_SETS, setFor } from "../public/js/appraisal-criteria.js";
+import { CRITERIA_SETS, setFor, defaultSetFor } from "../public/js/appraisal-criteria.js";
 import { withSecrets, saveSecrets } from "./secrets.js";
 import { loginRoutes, rateLimited } from "./login.js";
 import { verifyTotp } from "./totp.js";
@@ -304,6 +304,22 @@ export async function getSettings(env) {
       s = { ...s, settings_rev: 14 };
       await env.HR.put("settings", JSON.stringify(s));
     } catch (e) { console.error("rev 14 update failed", e); }
+  }
+  // rev 15 (owner request): appraisals still waiting for the manager on the plain Accor form get Accor + their
+  // department's job criteria (internal customer focus for back-of-house). The signing links stay the same.
+  if ((s.settings_rev || 0) < 15) {
+    try {
+      const db = await getDb(env);
+      const rows = await db.query(
+        "SELECT a.id, e.department, e.job_title FROM appraisals a JOIN employees e ON e.id = a.employee_id WHERE a.status = 'manager' AND a.criteria_set = 'accor'");
+      for (const a of rows) {
+        const key = defaultSetFor(a.department, a.job_title);
+        if (!CRITERIA_SETS[key]) continue;
+        await db.query("UPDATE appraisals SET criteria = $1, criteria_set = $2 WHERE id = $3 AND status = 'manager'", [JSON.stringify(CRITERIA_SETS[key].criteria), key, a.id]);
+      }
+      s = { ...s, settings_rev: 15 };
+      await env.HR.put("settings", JSON.stringify(s));
+    } catch (e) { console.error("rev 15 update failed", e); }
   }
   return { ...DEFAULT_SETTINGS, ...s };
 }

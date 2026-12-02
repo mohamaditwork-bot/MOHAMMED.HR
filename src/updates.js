@@ -6,7 +6,7 @@ import { sheetRows } from "./parse.js";
 import { toTrash, restoreFromTrash } from "./trash.js";
 import { renewContractDoc } from "./renewals.js";
 import { createAppraisal, TOKEN_RE } from "./appraisals.js";
-import { CRITERIA_SETS, DEFAULT_SET } from "../public/js/appraisal-criteria.js";
+import { CRITERIA_SETS, defaultSetFor } from "../public/js/appraisal-criteria.js";
 
 const XLSX = XLSXns.SSF ? XLSXns : XLSXns.default;
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -737,19 +737,26 @@ H.fixes = async (db, wb) => {
       // «رمز الرابط»: a link code prepared by HR, so the manager's message can be written before the upload.
       const tk = txt(r["رمز الرابط"]) || null;
       if (tk && !TOKEN_RE.test(tk)) { out.push(`❔ ${nm(e)}: رمز الرابط غير صحيح`); continue; }
+      const ed = (await db.query("SELECT department, job_title FROM employees WHERE id = $1", [e.id]))[0] || {};
+      const setKey = defaultSetFor(ed.department, ed.job_title), set = CRITERIA_SETS[setKey];
       if (tk) {
-        const mine = (await db.query("SELECT id, employee_id FROM appraisals WHERE token_mgr = $1 OR token_emp = $1", [tk]))[0];
+        const mine = (await db.query("SELECT id, employee_id, status, criteria_set FROM appraisals WHERE token_mgr = $1 OR token_emp = $1", [tk]))[0];
+        if (mine && mine.employee_id === e.id && mine.status === "manager" && mine.criteria_set !== setKey) {
+          // Same link, still unsigned: move it to the current form for the employee's department.
+          await db.query("UPDATE appraisals SET criteria = $1, criteria_set = $2 WHERE id = $3 AND status = 'manager'", [JSON.stringify(set.criteria), setKey, mine.id]);
+          out.push(`🔁 ${nm(e)}: تحدّث النموذج (رقم ${mine.id}) — نموذج ${set.ar} — نفس الرابط`);
+          done++; continue;
+        }
         if (mine && mine.employee_id === e.id) { out.push(`↩ ${nm(e)}: الرابط موجود من قبل (رقم ${mine.id})`); done++; continue; }
         if (mine) { out.push(`❔ ${nm(e)}: رمز الرابط مستخدم لموظف ثاني`); continue; }
       }
       const open = (await db.query("SELECT id, status FROM appraisals WHERE employee_id = $1 AND (status <> 'completed' OR created_at > now() - interval '60 days') ORDER BY created_at DESC LIMIT 1", [e.id]))[0];
       if (open && tk && open.status === "manager") {
         // Not signed yet: move it to the current form and the prepared link (the old link stops working).
-        const set = CRITERIA_SETS[DEFAULT_SET];
         await db.query(
           `UPDATE appraisals SET token_mgr = $1, manager_name = $2, manager_title = $3, criteria = $4, criteria_set = $5,
              expires_at = now() + interval '30 days' WHERE id = $6 AND status = 'manager'`,
-          [tk, mname, field || null, JSON.stringify(set.criteria), DEFAULT_SET, open.id]);
+          [tk, mname, field || null, JSON.stringify(set.criteria), setKey, open.id]);
         out.push(`🔁 ${nm(e)}: تحدّث رابط التقييم (رقم ${open.id}) — نموذج ${set.ar} — المدير ${mname}`);
         done++; continue;
       }
