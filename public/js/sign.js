@@ -55,8 +55,8 @@ function accorCards(d, withRate) {
   let i = 0;
   return groups.map((g) => `<div class="card"><h3>${esc(ACCOR_GROUPS[g]?.[0] || "")} <small class="muted">${esc(ACCOR_GROUPS[g]?.[1] || "")}</small></h3>
     ${d.criteria.filter((c) => c.group === g).map((c) => `<div class="acrit"><div class="crit-t"><b>${++i}. ${esc(c.ar)}</b>${enS(c.en)}
-        <p class="ac-d">${esc(c.d_ar || "")}${enS(c.d_en)}</p>
-        <details class="ac-b"><summary>السلوكيات الإرشادية / Indicative behaviours</summary><ul>${(c.b_ar || []).map((b, k) => `<li>${esc(b)}${enS(c.b_en?.[k])}</li>`).join("")}</ul></details></div>
+        ${c.d_ar ? `<p class="ac-d">${esc(c.d_ar)}${enS(c.d_en)}</p>` : ""}
+        ${c.b_ar?.length ? `<details class="ac-b"><summary>السلوكيات الإرشادية / Indicative behaviours</summary><ul>${c.b_ar.map((b, k) => `<li>${esc(b)}${enS(c.b_en?.[k])}</li>`).join("")}</ul></details>` : ""}</div>
       ${withRate ? `<div class="rate stars4" data-c="${c.id}">${[1, 2, 3, 4].map((n) => `<button type="button" data-v="${n}" title="${esc(STARS[n][0])} — ${esc(STARS[n][1])}">${"★".repeat(n)}<small>${esc(STARS[n][2])}</small></button>`).join("")}</div>
         ${noteBox(c.id, "تعليق المقيّم (اختياري) / Reviewer comment")}` : noteBox(c.id, "تعليقك على هذه الكفاءة (اختياري) / Your comment")}</div>`).join("")}</div>`).join("");
 }
@@ -85,9 +85,10 @@ function managerForm(d) {
     let pts = 0, n = 0;
     for (const c of d.criteria) if (scores[c.id]) { pts += (c.w * scores[c.id]) / (c.max || 5); n++; }
     const pct = Math.round((pts / d.max_total) * 1000) / 10;
-    const avg = accor && n ? Math.round((Object.values(scores).reduce((a, b) => a + b, 0) / n) * 10) / 10 : 0;
+    const avgOf = (list) => (list.length ? Math.round((list.reduce((a, c) => a + scores[c.id], 0) / list.length) * 10) / 10 : null);
+    const lead = avgOf(d.criteria.filter((c) => c.group !== "job")), job = avgOf(d.criteria.filter((c) => c.group === "job"));
     $("#live").textContent = n === d.criteria.length
-      ? (accor ? `التقييم العام / Overall: ${avg} / 4 ★  —  ${pct}%` : `النتيجة: ${pct}%  (${Math.round(pts * 10) / 10} / ${d.max_total})`)
+      ? (accor ? `التقييم العام / Overall: أكور ${lead} / 4 ★${job != null ? `  •  معايير الوظيفة ${job} / 4 ★` : ""}  —  ${pct}%` : `النتيجة: ${pct}%  (${Math.round(pts * 10) / 10} / ${d.max_total})`)
       : `قيّمت ${n} من ${d.criteria.length}`;
   };
   view.querySelectorAll(".rate").forEach((g) => g.addEventListener("click", (ev) => {

@@ -2,7 +2,7 @@
 // through private links: manager rates & signs, then the employee signs.
 import { getDb } from "./db.js";
 import { toTrash } from "./trash.js";
-import { CRITERIA_SETS, DEFAULT_SET, totalWeight } from "../public/js/appraisal-criteria.js";
+import { CRITERIA_SETS, defaultSetFor, totalWeight } from "../public/js/appraisal-criteria.js";
 
 // Legacy criteria (weights total 70) — kept for appraisals created before department-specific sets.
 export const CRITERIA = [
@@ -108,7 +108,7 @@ function publicView(a) {
 export async function createAppraisal(db, { employee_id, manager_name, manager_title, period, criteria_set, created_by, tok }) {
   const e = (await db.query("SELECT department, job_title FROM employees WHERE id = $1", [employee_id]))[0];
   if (!e) return null;
-  const setKey = CRITERIA_SETS[criteria_set] ? criteria_set : DEFAULT_SET;
+  const setKey = CRITERIA_SETS[criteria_set] ? criteria_set : defaultSetFor(e.department, e.job_title);
   const r = await db.query(
     `INSERT INTO appraisals (employee_id, period, manager_name, manager_title, status, token_mgr, expires_at, created_by, criteria, criteria_set)
      VALUES ($1,$2,$3,$4,'manager',$5, now() + interval '30 days', $6, $7, $8) RETURNING id, token_mgr`,
