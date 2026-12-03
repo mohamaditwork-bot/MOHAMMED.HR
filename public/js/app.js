@@ -128,7 +128,7 @@ function renderNav() {
     tasks: D.tasks.filter((x) => x.status === "open").length,
     recruitment: D.applicants.filter((a) => !["hired", "rejected"].includes(a.stage)).length,
     leaves: D.leaves.filter((l) => l.status === "pending").length,
-    appraisals: (D.appraisals || []).filter((a) => a.status !== "completed").length,
+    appraisals: (D.appraisals || []).filter((a) => a.purpose !== "performance" && a.status !== "completed").length,
   };
   let h = "";
   for (const [g, items, adminOnly] of NAV) {
@@ -1764,15 +1764,18 @@ const bil = (m, k) => (m[k] ? m[k][L() === "en" ? 1 : 0] : "—");
 
 function aprTable(rows, withEmp = true) {
   if (!rows.length) return `<p class="muted">${esc(t("apr.none"))}</p>`;
-  return `<div class="tbl compact"><table><thead><tr>${withEmp ? `<th>${esc(f("employee_id"))}</th>` : ""}<th>${esc(t("apr.period"))}</th><th>${esc(t("apr.manager"))}</th><th>${esc(f("status"))}</th><th class="num">${esc(t("apr.score"))}</th><th>${esc(t("apr.decision"))}</th><th class="no-print"></th></tr></thead><tbody>
+  const dec = rows.some((a) => a.purpose !== "performance");
+  return `<div class="tbl compact apr-tbl"><table><thead><tr>${withEmp ? `<th>${esc(f("employee_id"))}</th>` : ""}<th>${esc(t("apr.period"))}</th><th>${esc(t("apr.manager"))}</th><th>${esc(f("status"))}</th><th class="num">${esc(t("apr.score"))}</th>${dec ? `<th>${esc(t("apr.decision"))}</th>` : ""}<th class="no-print"></th></tr></thead><tbody>
     ${rows.map((a) => {
-      const tok = a.status === "manager" ? a.token_mgr : a.status === "employee" ? a.token_emp : null;
+      const perf = a.purpose === "performance", ackOpen = perf && a.status === "completed" && !a.employee_signed_at;
+      const tok = a.status === "manager" ? a.token_mgr : a.status === "employee" || ackOpen ? a.token_emp : null;
       return `<tr>${withEmp ? `<td><b>${esc(empName(EMP.get(a.employee_id)))}</b><br><small class="muted">${esc(EMP.get(a.employee_id)?.job_title || "")}</small></td>` : ""}
-      <td>${esc(a.period || "—")}</td><td>${esc(a.manager_name || "")}</td><td>${aprPill(a.status)}${a.status === "completed" ? (a.hr_signed_at ? ` <span class="pill s-ok" title="${esc(a.hr_name || "")}">✍️ ${esc(t("apr.hr.ok"))}</span>` : ` <span class="pill s-near">${esc(t("apr.hr.wait"))}</span>`) : ""}</td>
+      <td>${esc(a.period || "—")}</td><td>${esc(a.manager_name || "")}</td><td class="apr-st">${aprPill(a.status)}${perf && a.status === "completed" ? (a.employee_signed_at ? ` <span class="pill s-ok">✍️ ${esc(t("apr.ack.ok"))}</span>` : ` <span class="pill">${esc(t("apr.ack.opt"))}</span>`) : ""}${!perf && a.status === "completed" ? (a.hr_signed_at ? ` <span class="pill s-ok" title="${esc(a.hr_name || "")}">✍️ ${esc(t("apr.hr.ok"))}</span>` : ` <span class="pill s-near">${esc(t("apr.hr.wait"))}</span>`) : ""}</td>
       <td class="num">${a.total != null ? esc(a.total) + "%" : "—"}<br><small class="muted">${esc(a.grade ? bil(GRADES, a.grade) : "")}</small></td>
-      <td>${a.purpose === "performance" ? `<span class="pill">${esc(t("apr.perf"))}</span>` : `<span class="dec-t ${esc(a.decision || "")}">${esc(a.decision ? bil(DECISIONS, a.decision) : "—")}</span>`}</td>
-      <td class="no-print"><span class="row-acts">
-        ${tok ? `<button class="btn sm" data-aprlink="${a.id}" data-tok="${esc(tok)}" data-st="${a.status}">🔗 ${esc(t(a.status === "manager" ? "apr.sendmgr" : "apr.sendemp"))}</button>` : ""}
+      ${dec ? `<td>${a.purpose === "performance" ? `<span class="pill">${esc(t("apr.perf"))}</span>` : `<span class="dec-t ${esc(a.decision || "")}">${esc(a.decision ? bil(DECISIONS, a.decision) : "—")}</span>`}</td>` : ""}
+      <td class="no-print apr-acts"><span class="row-acts">
+        ${tok ? `<button class="btn sm" data-aprlink="${a.id}" data-tok="${esc(tok)}" data-st="${a.status === "manager" ? "manager" : "employee"}">🔗 ${esc(t(a.status === "manager" ? "apr.sendmgr" : "apr.sendemp"))}</button>` : ""}
+        ${perf && a.status === "completed" && canEdit() ? `<button class="btn ghost sm" data-aprrepeat="${a.id}" title="${esc(t("apr.repeat.t"))}" aria-label="${esc(t("apr.repeat"))}">↻</button>` : ""}
         ${a.status !== "manager" ? `<button class="btn ghost sm" data-aprview="${a.id}">📄 ${esc(t("apr.view"))}</button>` : ""}
         ${canEdit() ? `<button class="btn ghost sm" data-aprdel="${a.id}" title="${esc(t("delete"))}">✕</button>` : ""}</span></td></tr>`;
     }).join("")}</tbody></table></div>`;
@@ -1781,6 +1784,10 @@ function aprTable(rows, withEmp = true) {
 function bindApr(root, before = () => {}) {
   $$("[data-aprlink]", root).forEach((b) => b.addEventListener("click", () => { before(); shareLink(+b.dataset.aprlink, b.dataset.tok, b.dataset.st); }));
   $$("[data-aprview]", root).forEach((b) => b.addEventListener("click", () => { before(); viewAppraisal(+b.dataset.aprview); }));
+  $$("[data-aprrepeat]", root).forEach((b) => b.addEventListener("click", () => {
+    const a = (D.appraisals || []).find((x) => x.id === +b.dataset.aprrepeat);
+    if (a) { before(); newAppraisal(a.employee_id, { purpose: "performance", manager_name: a.manager_name, manager_title: a.manager_title }); }
+  }));
   $$("[data-aprdel]", root).forEach((b) => b.addEventListener("click", async () => {
     if (!confirm(t("confirm.delete"))) return;
     try { await api("/api/appraisals", { method: "DELETE", body: { id: +b.dataset.aprdel } }); before(); toast(t("deleted")); await refresh(); } catch (e) { toast(e.message, true); }
@@ -1824,8 +1831,9 @@ const empSignMsg = (e, link) => {
   return `السلام عليكم ${ar}، تقييم أدائك وقرار تجديد عقدك جاهز للاطلاع والتوقيع:\n${link}\n\nDear ${en}, your performance appraisal & contract renewal is ready to review and sign:\n${link}\n— الموارد البشرية، نوفوتيل المدينة / HR, Novotel Al Madinah`;
 };
 // Every appraisal waiting for the employee: name, mobile, link, and WhatsApp / SMS straight to their number.
-function employeeMessages() {
-  const list = (D.appraisals || []).filter((a) => a.status === "employee" && a.token_emp && EMP.has(a.employee_id))
+function employeeMessages(kind = "renewal") {
+  const want = (a) => (kind === "performance" ? a.purpose === "performance" && a.status === "completed" && !a.employee_signed_at : a.purpose !== "performance" && a.status === "employee");
+  const list = (D.appraisals || []).filter((a) => want(a) && a.token_emp && EMP.has(a.employee_id))
     .sort((x, y) => String(x.manager_name || "").localeCompare(String(y.manager_name || "")) || empName(EMP.get(x.employee_id)).localeCompare(empName(EMP.get(y.employee_id))));
   if (!list.length) return toast(t("apr.none"), true);
   const rows = list.map((a) => { const e = EMP.get(a.employee_id), link = signLink(a.token_emp); return { a, e, link, num: waNum(e?.mobile), msg: empSignMsg(e, link) }; });
@@ -1849,8 +1857,8 @@ function employeeMessages() {
 }
 
 // One message to a manager with every appraisal link waiting for him (email, WhatsApp or copy).
-function managerMail() {
-  const pending = (D.appraisals || []).filter((a) => a.status === "manager" && a.token_mgr && EMP.has(a.employee_id));
+function managerMail(kind = "renewal") {
+  const pending = (D.appraisals || []).filter((a) => a.status === "manager" && a.token_mgr && EMP.has(a.employee_id) && (kind === "performance") === (a.purpose === "performance"));
   const byMgr = {};
   for (const a of pending) (byMgr[(a.manager_name || "").trim()] ||= []).push(a);
   const names = Object.keys(byMgr).sort((x, y) => byMgr[y].length - byMgr[x].length);
@@ -1908,15 +1916,15 @@ async function viewAppraisal(id) {
   } catch (e) { toast(e.message, true); }
 }
 
-function newAppraisal(empId) {
+function newAppraisal(empId, pre = {}) {
   const y = new Date().getFullYear();
   const m = modal(`<header><h3>+ ${esc(t("apr.new"))}</h3><button class="x" data-close>×</button></header>
     <div class="body"><form id="afrm" class="form-grid">
       <label>${esc(f("employee_id"))} *<select class="input" name="employee_id" required><option value=""></option>${OPTS.employee_id().map(([v, l]) => `<option value="${v}" ${String(empId) === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
       <label>${esc(t("apr.period"))}<input class="input" name="period" value="${y}"></label>
-      <label>${esc(t("apr.kind"))}<select class="input" name="purpose"><option value="renewal">${esc(t("apr.renewal"))}</option><option value="performance">${esc(t("apr.perf"))}</option></select></label>
-      <label>${esc(t("apr.manager"))} *<input class="input" name="manager_name" required></label>
-      <label>${esc(t("apr.mtitle"))}<input class="input" name="manager_title"></label>
+      <label>${esc(t("apr.kind"))}<select class="input" name="purpose"><option value="renewal">${esc(t("apr.renewal"))}</option><option value="performance" ${pre.purpose === "performance" ? "selected" : ""}>${esc(t("apr.perf"))}</option></select></label>
+      <label>${esc(t("apr.manager"))} *<input class="input" name="manager_name" required value="${esc(pre.manager_name || "")}"></label>
+      <label>${esc(t("apr.mtitle"))}<input class="input" name="manager_title" value="${esc(pre.manager_title || "")}"></label>
       <label class="full">${esc(t("apr.set"))}<select class="input" name="criteria_set">${Object.entries(CRITERIA_SETS).map(([k, s]) => `<option value="${k}">${esc(L() === "en" ? s.en : s.ar)}</option>`).join("")}</select></label>
       <div class="full apr-crit" id="aCrit"></div>
     </form><p class="muted small">${esc(t("apr.flow"))}</p><p class="msg err" id="aerr"></p></div>
@@ -1943,24 +1951,38 @@ function newAppraisal(empId) {
 }
 
 PAGES.appraisals = () => {
-  const all = (D.appraisals || []).filter((a) => EMP.has(a.employee_id));
+  const kind = tableState.aprKind || "renewal";
+  const every = (D.appraisals || []).filter((a) => EMP.has(a.employee_id));
+  const all = every.filter((a) => (kind === "performance") === (a.purpose === "performance"));
   const tab = tableState.aprTab || "all";
   const rows = all.filter((a) => tab === "all" || (tab === "open" ? a.status !== "completed" : a.status === "completed"));
   const n = (fn) => all.filter(fn).length;
   $("#view").innerHTML = `${head(t("p.appraisals"), t("apr.desc"), `${canEdit() ? `<button class="btn" id="addApr">+ ${esc(t("apr.new"))}</button>` : ""}<button class="btn ghost" data-act="print">${esc(t("print"))}</button>`)}
-    <div class="grid kpis">
-      <div class="card kpi orange"><div class="l">${esc(APR_STATUS.manager[L() === "en" ? 1 : 0])}</div><div class="v num">${n((a) => a.status === "manager")}</div></div>
+    <div class="tabs apr-kind no-print">${[["renewal", "🔁 " + t("apr.k.renewal"), every.filter((a) => a.purpose !== "performance").length], ["performance", "📋 " + t("apr.k.perf"), every.filter((a) => a.purpose === "performance").length]]
+      .map(([k, l, c]) => `<button data-akind="${k}" class="${kind === k ? "on" : ""}">${esc(l)} <span class="muted">(${c})</span></button>`).join("")}</div>
+    <div class="grid kpis">${kind === "performance" ? (() => {
+        const done = all.filter((a) => a.status === "completed"), avg = done.length ? Math.round(done.reduce((s, a) => s + Number(a.total || 0), 0) / done.length * 10) / 10 : null;
+        return `<div class="card kpi orange"><div class="l">${esc(APR_STATUS.manager[L() === "en" ? 1 : 0])}</div><div class="v num">${n((a) => a.status === "manager")}</div></div>
+      <div class="card kpi green"><div class="l">${esc(t("apr.k.done"))}</div><div class="v num">${done.length}</div></div>
+      <div class="card kpi blue"><div class="l">${esc(t("apr.k.avg"))}</div><div class="v num">${avg != null ? avg + "%" : "—"}</div></div>
+      <div class="card kpi"><div class="l">${esc(t("apr.ack.ok"))}</div><div class="v num">${n((a) => !!a.employee_signed_at)}</div></div>`;
+      })() : `<div class="card kpi orange"><div class="l">${esc(APR_STATUS.manager[L() === "en" ? 1 : 0])}</div><div class="v num">${n((a) => a.status === "manager")}</div></div>
       <div class="card kpi blue"><div class="l">${esc(APR_STATUS.employee[L() === "en" ? 1 : 0])}</div><div class="v num">${n((a) => a.status === "employee")}</div></div>
       <div class="card kpi green"><div class="l">${esc(bil(DECISIONS, "renew"))}</div><div class="v num">${n((a) => a.decision === "renew")}</div></div>
-      <div class="card kpi red"><div class="l">${esc(bil(DECISIONS, "not_renew"))} / ${esc(bil(DECISIONS, "renew_conditional"))}</div><div class="v num">${n((a) => a.decision && a.decision !== "renew")}</div></div>
+      <div class="card kpi red"><div class="l">${esc(bil(DECISIONS, "not_renew"))} / ${esc(bil(DECISIONS, "renew_conditional"))}</div><div class="v num">${n((a) => a.decision && a.decision !== "renew")}</div></div>`}
     </div>
-    ${canEdit() && all.some((a) => (a.status === "manager" && a.token_mgr) || (a.status === "employee" && a.token_emp)) ? `<div class="no-print" style="margin:-4px 0 12px;display:flex;gap:8px;flex-wrap:wrap">${all.some((a) => a.status === "manager" && a.token_mgr) ? `<button class="btn ghost" id="mgrMail" title="${esc(t("apr.mgrmail.t"))}">✉️ ${esc(t("apr.mgrmail"))}</button>` : ""}${all.some((a) => a.status === "employee" && a.token_emp) ? `<button class="btn ghost" id="empMsg" title="${esc(t("apr.empmsg.t"))}">📱 ${esc(t("apr.empmsg"))}</button>` : ""}</div>` : ""}
+    ${(() => {
+      const mgr = all.some((a) => a.status === "manager" && a.token_mgr);
+      const emp = all.some((a) => a.token_emp && (kind === "performance" ? a.status === "completed" && !a.employee_signed_at : a.status === "employee"));
+      return canEdit() && (mgr || emp) ? `<div class="no-print" style="margin:-4px 0 12px;display:flex;gap:8px;flex-wrap:wrap">${mgr ? `<button class="btn ghost" id="mgrMail" title="${esc(t("apr.mgrmail.t"))}">✉️ ${esc(t("apr.mgrmail"))}</button>` : ""}${emp ? `<button class="btn ghost" id="empMsg" title="${esc(t("apr.empmsg.t"))}">📱 ${esc(t(kind === "performance" ? "apr.empmsg.opt" : "apr.empmsg"))}</button>` : ""}</div>` : "";
+    })()}
     <div class="tabs no-print">${["all", "open", "done"].map((k) => `<button data-t="${k}" class="${tab === k ? "on" : ""}">${esc(t("apr.t." + k))}</button>`).join("")}</div>
     <div class="card">${aprTable(rows)}</div>`;
   $("#addApr")?.addEventListener("click", () => newAppraisal(""));
-  $("#mgrMail")?.addEventListener("click", managerMail);
-  $("#empMsg")?.addEventListener("click", employeeMessages);
+  $("#mgrMail")?.addEventListener("click", () => managerMail(kind));
+  $("#empMsg")?.addEventListener("click", () => employeeMessages(kind));
   $$("[data-t]").forEach((b) => b.addEventListener("click", () => { tableState.aprTab = b.dataset.t; route(); }));
+  $$("[data-akind]", $("#view")).forEach((b) => b.addEventListener("click", () => { tableState.aprKind = b.dataset.akind; tableState.aprTab = "all"; route(); }));
   bindApr($("#view"));
 };
 

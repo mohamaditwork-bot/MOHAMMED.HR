@@ -10,7 +10,12 @@ async function load() {
   const r = await fetch("/api/sign?token=" + encodeURIComponent(tok));
   const d = await r.json().catch(() => ({}));
   if (!r.ok) return fail(d.error || "تعذر فتح الرابط");
-  if (d.done || d.status === "completed" || (d.role === "manager" && d.status !== "manager")) return done();
+  if (d.purpose === "performance") { // a regular appraisal: no contract renewal in the header
+    const h = document.querySelector(".sign-head div");
+    if (h) h.innerHTML = "<b>نموذج تقييم الأداء</b><span>Performance Appraisal — Novotel Al Madinah</span>";
+    document.title = "تقييم الأداء — Performance appraisal";
+  }
+  if (d.done || (d.role === "manager" && d.status !== "manager")) return done();
   if (d.role === "employee" && d.status === "manager") return fail("التقييم لسا عند المدير المباشر — بيوصلك الرابط بعد ما يوقّع");
   d.role === "manager" ? managerForm(d) : employeeForm(d);
 }
@@ -102,9 +107,11 @@ function managerForm(d) {
     return { ...body, scores, decision: perf ? null : dec?.value, decision_note: perf ? "" : $("#note").value, comment: $("#cmt")?.value || "", notes: accor ? notesFrom() : null };
   }, (out) => {
     const link = `${location.origin}/s/${encodeURIComponent(out.employee_token)}`;
-    const msg = `السلام عليكم، نرجو الاطلاع على تقييم الأداء وقرار تجديد العقد والتوقيع عليه عبر الرابط:\n${link}`;
-    view.innerHTML = `<div class="card sign-msg"><div class="big">✅</div><h2>تم توقيع المدير بنجاح</h2>
-      <p>الخطوة التالية: توقيع الموظف. أرسل له الرابط أو خله يوقّع الحين من نفس الجهاز.</p>
+    const msg = out.optional
+      ? `السلام عليكم، تقييم أدائك جاهز للاطلاع (وتقدر تضيف ملاحظاتك وتوقّع) عبر الرابط:\n${link}`
+      : `السلام عليكم، نرجو الاطلاع على تقييم الأداء وقرار تجديد العقد والتوقيع عليه عبر الرابط:\n${link}`;
+    view.innerHTML = `<div class="card sign-msg"><div class="big">✅</div><h2>${out.optional ? "تم — التقييم مكتمل" : "تم توقيع المدير بنجاح"}</h2>
+      <p>${out.optional ? "اطلاع الموظف اختياري: تقدر ترسل له الرابط يشوف تقييمه ويضيف ملاحظاته." : "الخطوة التالية: توقيع الموظف. أرسل له الرابط أو خله يوقّع الحين من نفس الجهاز."}</p>
       <input class="input" readonly value="${esc(link)}" id="elink">
       <div class="sign-row center"><button class="btn" id="cp">📋 نسخ الرابط</button>
       <a class="btn ghost" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">واتساب</a>
