@@ -235,6 +235,24 @@ ALTER TABLE appraisals ADD COLUMN IF NOT EXISTS criteria_set text;
 ALTER TABLE appraisals ADD COLUMN IF NOT EXISTS employee_wish text;
 ALTER TABLE appraisals ADD COLUMN IF NOT EXISTS manager_notes jsonb;
 ALTER TABLE appraisals ADD COLUMN IF NOT EXISTS employee_notes jsonb;
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS room text;
+ALTER TABLE employees ADD COLUMN IF NOT EXISTS room_type text;
+CREATE TABLE IF NOT EXISTS housing (
+  id serial PRIMARY KEY,
+  room text,
+  room_type text,
+  name text,
+  department text,
+  position text,
+  mobile text,
+  nationality text,
+  employee_id integer REFERENCES employees(id) ON DELETE SET NULL,
+  empty boolean DEFAULT false,
+  updated_at timestamptz DEFAULT now()
+);
+ALTER TABLE housing ADD COLUMN IF NOT EXISTS note text;
+-- 'renewal' = appraisal + contract-renewal decision; 'performance' = regular appraisal, no renewal
+ALTER TABLE appraisals ADD COLUMN IF NOT EXISTS purpose text DEFAULT 'renewal';
 `;
 
 // Editable columns per table (anything else in a request is ignored).
@@ -248,7 +266,7 @@ export const TABLES = {
       qiwa_job: "text", join_date: "date", start_date: "date", grade: "text", leave_days: "number",
       basic_salary: "number", housing: "text", transport: "text", total_salary: "number", bank: "text",
       iban: "text", qualification: "text", specialty: "text", experience: "text", gosi: "text",
-      company: "text", work_hours: "number", platform: "json", notes: "text",
+      company: "text", work_hours: "number", platform: "json", notes: "text", room: "text", room_type: "text",
     },
     required: ["name_ar"],
     touch: true,

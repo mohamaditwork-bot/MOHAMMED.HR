@@ -62,7 +62,7 @@ function accorCards(d, withRate) {
 }
 
 function managerForm(d) {
-  const accor = isAccor(d.criteria);
+  const accor = isAccor(d.criteria), perf = d.purpose === "performance";
   const legend = `<div class="ac-legend">${STARS.slice(1).map((x, n) => `<span><b>${"★".repeat(n + 1)}</b> ${esc(x[0])}${enS(x[1])}</span>`).join("")}</div>`;
   view.innerHTML = `${info(d)}
     ${accor ? `${reflectBox()}<div class="card"><h3>قيّم كل كفاءة بالنجوم (1 – 4)</h3><p class="muted small" style="margin-top:0">Rate each competency from 1 to 4 stars</p>${legend}</div>
@@ -75,10 +75,10 @@ function managerForm(d) {
       ${d.criteria.map((c, i) => `<div class="crit"><div class="crit-t"><b>${i + 1}. ${esc(c.ar)}</b><small>${esc(c.en)} • الوزن ${c.w}</small></div>
         <div class="rate" data-c="${c.id}">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-v="${n}" title="${esc(SCALE[n])}">${n}<small>${esc(SCALE[n])}</small></button>`).join("")}</div></div>`).join("")}
       <div class="live" id="live">النتيجة: —</div></div>`}
-    <div class="card"><h3>قرار تجديد العقد / Contract renewal</h3>
+    ${perf ? (accor ? "" : `<div class="card"><label class="lbl">ملاحظات المدير / Comments<textarea class="input" id="cmt" rows="3"></textarea></label></div>`) : `<div class="card"><h3>قرار تجديد العقد / Contract renewal</h3>
       <div class="decs">${Object.entries(DECISIONS).map(([k, [ar, en]]) => `<label class="dec ${k}"><input type="radio" name="dec" value="${k}"><b>${esc(ar)}</b><small>${esc(en)}</small></label>`).join("")}</div>
       <label class="lbl" id="noteL">السبب / الشروط (مطلوب لعدم التجديد أو التجديد المشروط)<textarea class="input" id="note" rows="2"></textarea></label>
-      ${accor ? "" : `<label class="lbl">ملاحظات المدير / Comments<textarea class="input" id="cmt" rows="3"></textarea></label>`}</div>
+      ${accor ? "" : `<label class="lbl">ملاحظات المدير / Comments<textarea class="input" id="cmt" rows="3"></textarea></label>`}</div>`}
     ${sigBlock(accor ? "توقيع المقيّم / Reviewer signature" : "توقيع المدير المباشر / Manager signature", d.manager_name)}`;
   const scores = {};
   const live = () => {
@@ -99,7 +99,7 @@ function managerForm(d) {
   }));
   wireSign((body) => {
     const dec = view.querySelector('input[name="dec"]:checked');
-    return { ...body, scores, decision: dec?.value, decision_note: $("#note").value, comment: $("#cmt").value, notes: accor ? notesFrom() : null };
+    return { ...body, scores, decision: perf ? null : dec?.value, decision_note: perf ? "" : $("#note").value, comment: $("#cmt")?.value || "", notes: accor ? notesFrom() : null };
   }, (out) => {
     const link = `${location.origin}/s/${encodeURIComponent(out.employee_token)}`;
     const msg = `السلام عليكم، نرجو الاطلاع على تقييم الأداء وقرار تجديد العقد والتوقيع عليه عبر الرابط:\n${link}`;
@@ -114,21 +114,21 @@ function managerForm(d) {
 }
 
 function employeeForm(d) {
-  const accor = isAccor(d.criteria);
-  view.innerHTML = `<div class="card sign-note">اطّلع على تقييمك وقرار تجديد العقد أدناه، ثم وقّع للعلم والاستلام. توقيعك يعني الاطلاع وليس بالضرورة الموافقة — تقدر تكتب ملاحظاتك.</div>
+  const accor = isAccor(d.criteria), perf = d.purpose === "performance";
+  view.innerHTML = `<div class="card sign-note">${perf ? "اطّلع على تقييم أدائك أدناه" : "اطّلع على تقييمك وقرار تجديد العقد أدناه"}، ثم وقّع للعلم والاستلام. توقيعك يعني الاطلاع وليس بالضرورة الموافقة — تقدر تكتب ملاحظاتك.</div>
     ${renderDoc(d)}
     ${accor ? `${reflectBox()}<div class="card sign-note">عمود الموظف (Heartist) في النموذج: اكتب رأيك في كل كفاءة إذا حاب — كله اختياري. / The Heartist column: add your view on each competency (optional).</div>
       ${accorCards(d, false)}
       <div class="card"><label class="lbl">مزيد من التعليقات / الدعم المطلوب — Further comments / support required${noteBox("support", "")}</label>
         <label class="lbl">أهدافك قصيرة المدى لنقطة التحقق التالية — Your short-term goals for the next check point${noteBox("goals", "")}</label></div>` : ""}
-    <div class="card"><h3>رغبتك في تجديد العقد / Your contract renewal</h3>
+    <div class="card">${perf ? "" : `<h3>رغبتك في تجديد العقد / Your contract renewal</h3>
       <div class="decs"><label class="dec renew"><input type="radio" name="wish" value="renew"><b>أرغب في تجديد عقد عملي</b><small>I wish to renew my employment contract</small></label>
-        <label class="dec not_renew"><input type="radio" name="wish" value="not_renew"><b>لا أرغب في تجديد عقد عملي</b><small>I do not wish to renew my employment contract</small></label></div>
+        <label class="dec not_renew"><input type="radio" name="wish" value="not_renew"><b>لا أرغب في تجديد عقد عملي</b><small>I do not wish to renew my employment contract</small></label></div>`}
       <label class="lbl">${accor ? "التقييم العام — تعليق الموظف (اختياري) / Overall — your comments" : "ملاحظات الموظف (اختياري) / Your comments"}<textarea class="input" id="cmt" rows="3"></textarea></label></div>
     ${sigBlock(accor ? "توقيع الموظف / Signature Heartist" : "توقيع الموظف / Employee signature", d.employee.name_ar)}`;
   wireSign((body) => {
     const w = view.querySelector('input[name="wish"]:checked')?.value;
-    if (!w) { $("#serr").textContent = "اختر رغبتك في تجديد العقد — Choose whether you wish to renew"; return null; }
+    if (!perf && !w) { $("#serr").textContent = "اختر رغبتك في تجديد العقد — Choose whether you wish to renew"; return null; }
     return { ...body, wish: w, comment: $("#cmt").value, notes: accor ? notesFrom() : null };
   }, () => done("شكرًا — تم التوقيع / Thank you, signed"));
 }

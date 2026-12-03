@@ -29,7 +29,7 @@ const canEdit = () => ME && (ME.role === "editor" || ME.role === "admin" || ME.r
 const isAdmin = () => ME && ME.role === "admin";
 // Read-only account limited to contractor labour: only these pages (the server sends labour data only).
 const laborOnly = () => ME && (ME.role === "labor_viewer" || ME.role === "labor_editor");
-const LABOR_PAGES = ["labor", "documents", "insurance", "dependents", "leaves"];
+const LABOR_PAGES = ["labor", "housing", "documents", "insurance", "dependents", "leaves"];
 const settings = () => ({ ...DEFAULT_SETTINGS, ...(D?.settings || {}) });
 
 async function api(path, opts = {}) {
@@ -87,6 +87,7 @@ const I = {
   dashboard: "M3 13h8V3H3zm0 8h8v-6H3zm10 0h8V11h-8zm0-18v6h8V3z",
   employees: "M16 11a4 4 0 1 0-4-4 4 4 0 0 0 4 4zm-8 0a3 3 0 1 0-3-3 3 3 0 0 0 3 3zm0 2c-2.3 0-7 1.2-7 3.5V19h7v-2.5c0-.9.4-1.7 1-2.4A9 9 0 0 0 8 13zm8 0c-2.7 0-8 1.3-8 4v2h16v-2c0-2.7-5.3-4-8-4z",
   labor: "M12 2 1 7l11 5 9-4.1V15h2V7zm-7 9.2V15c0 2.2 3.1 4 7 4s7-1.8 7-4v-3.8l-7 3.2z",
+  housing: "M7 13a3 3 0 1 0 0-6 3 3 0 0 0 0 6zm12-6h-8v7H3V5H1v15h2v-3h18v3h2v-9a4 4 0 0 0-4-4z",
   moved: "M6.99 11 3 15l3.99 4v-3H14v-2H6.99zM21 9l-3.99-4v3H10v2h7.01v3z",
   documents: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zm-1 7V3.5L18.5 9zM8 13h8v2H8zm0 4h8v2H8z",
   saudization: "M4 20h16v2H4zM6 10h3v8H6zm5-4h3v12h-3zm5 7h3v5h-3z",
@@ -110,7 +111,7 @@ const icon = (k) => `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="t
 
 const NAV = [
   ["nav.main", ["dashboard", "reports", "assistant"]],
-  ["nav.people", ["employees", "labor", "leaves", "movements", "appraisals", "dependents"]],
+  ["nav.people", ["employees", "labor", "housing", "leaves", "movements", "appraisals", "dependents"]],
   ["nav.compliance", ["documents", "insurance", "platforms", "tasks"]],
   ["nav.growth", ["saudization", "recruitment"]],
   ["nav.tools", ["import", "trash"]],
@@ -312,10 +313,10 @@ const FORMS = {
     ["", ["name_ar*", "name_en", "emp_no", "id_no", "nationality", "gender:gender", "birth_date:date", "mobile", "email", "national_address"]],
     ["job", ["sector", "department", "job_title", "iqama_job", "qiwa_job", "join_date:date", "grade", "leave_days:number", "status:status"]],
     ["salary", ["basic_salary:number", "housing", "transport", "total_salary:number", "bank", "iban"]],
-    ["other", ["qualification", "specialty", "experience", "gosi", "notes:textarea"]],
+    ["other", ["qualification", "specialty", "experience", "gosi", "room", "room_type", "notes:textarea"]],
   ],
   labor: [
-    ["", ["name_ar*", "name_en", "emp_no", "id_no", "company", "nationality", "birth_date:date", "mobile"]],
+    ["", ["name_ar*", "name_en", "emp_no", "id_no", "company", "nationality", "birth_date:date", "mobile", "room"]],
     ["job", ["department", "job_title", "iqama_job", "work_hours:number", "join_date:date", "start_date:date", "basic_salary:number", "status:status", "notes:textarea"]],
   ],
   documents: [["", ["employee_id*:employee_id", "doc_type*:doc_type", "number", "issue_date:date", "expiry_date:date", "notes:textarea"]]],
@@ -563,7 +564,7 @@ function printProfile(id) {
     [t("p.movements"), tbl([f("move_date"), f("move_type"), f("from_value"), f("to_value"), f("notes")],
       D.movements.filter((x) => x.employee_id === id).map((x) => [esc(fmtDate(x.move_date)), esc(t("mv." + x.move_type)), esc(fmtDate(x.from_value) || ""), esc(fmtDate(x.to_value) || ""), esc(x.notes || "")]))],
     [t("p.appraisals"), tbl([t("apr.period"), t("apr.score"), t("apr.decision"), f("status")],
-      (D.appraisals || []).filter((a) => a.employee_id === id).map((a) => [esc(a.period || ""), a.total != null ? `${esc(a.total)}%` : "—", esc(DECISIONS[a.decision]?.[L() === "en" ? 1 : 0] || "—"), esc(APR_STATUS[a.status]?.[L() === "en" ? 1 : 0] || a.status)]))],
+      (D.appraisals || []).filter((a) => a.employee_id === id).map((a) => [esc(a.period || ""), a.total != null ? `${esc(a.total)}%` : "—", esc(a.purpose === "performance" ? t("apr.perf") : DECISIONS[a.decision]?.[L() === "en" ? 1 : 0] || "—"), esc(APR_STATUS[a.status]?.[L() === "en" ? 1 : 0] || a.status)]))],
     [t("p.dependents"), tbl([f("name"), f("iqama_no"), f("relation"), f("passport_expiry")],
       D.dependents.filter((d) => d.employee_id === id).map((d) => [esc(d.name), esc(d.iqama_no || ""), esc(d.relation || ""), esc(fmtDate(d.passport_expiry))]))],
   ];
@@ -1199,6 +1200,36 @@ PAGES.insurance = () => listPage("insurance", "insurance", [
   { k: "notes", label: f("notes"), wrap: true },
 ], { sub: `${D.insurance.filter((x) => x.relation === "الموظف").length} ${t("p.employees")} • ${D.insurance.filter((x) => x.relation !== "الموظف").length} ${t("p.dependents")}`, table: { chipGet: (x) => x.class, filters: [{ k: "relation", label: f("relation"), get: (x) => x.relation }] } });
 
+// Housing: the latest housing sheet — rooms, who sleeps where (linked to their file), empty beds.
+PAGES.housing = () => {
+  const H = D.housing || [];
+  const rooms = new Map();
+  for (const h of H) { if (!rooms.has(h.room)) rooms.set(h.room, { room: h.room, type: h.room_type, rows: [] }); rooms.get(h.room).rows.push(h); }
+  const list = [...rooms.values()].sort((a, b) => String(a.room).localeCompare(String(b.room), undefined, { numeric: true }));
+  const people = H.filter((h) => h.name && !h.empty && !h.note), empty = H.filter((h) => h.empty).length;
+  const kpi = (l, v, h = "") => `<div class="card kpi"><div class="l">${esc(l)}</div><div class="v num">${v}</div><div class="h">${esc(h)}</div></div>`;
+  const q = (tableState.housingQ || "").trim().toLowerCase();
+  const show = q ? list.filter((r) => String(r.room).includes(q) || r.rows.some((h) => [h.name, h.department, h.position, h.mobile].some((x) => String(x || "").toLowerCase().includes(q)))) : list;
+  const person = (h) => {
+    const e = h.employee_id && EMP.get(h.employee_id);
+    return `<li>${e ? `<a href="#" data-prof="${e.id}"><b>${esc(empName(e))}</b></a>` : `<b>${esc(h.name)}</b> <span class="pill s-near" title="${esc(t("hs.unlinked.t"))}">${esc(t("hs.unlinked"))}</span>`}
+      <small class="muted">${esc([h.position, h.department].filter(Boolean).join(" — "))}${h.mobile ? ` • <bdi dir="ltr">${esc(h.mobile)}</bdi>` : ""}</small></li>`;
+  };
+  const card = (r) => {
+    const game = r.rows.every((h) => h.note), beds = r.rows.filter((h) => !h.note), free = beds.filter((h) => h.empty).length;
+    return `<div class="card hs-room${game ? " game" : ""}"><div class="hs-h"><b>${esc(t("hs.room"))} ${esc(r.room)}</b><span class="muted small">${esc(r.type || "")}</span>
+      ${game ? `<span class="pill">🎮 ${esc(t("hs.gaming"))}</span>` : `<span class="pill ${free ? "s-ok" : ""}"><bdi dir="ltr">${beds.length - free} / ${beds.length}</bdi></span>`}</div>
+      ${game ? "" : `<ul class="hs-list">${beds.filter((h) => !h.empty).map(person).join("")}${free ? `<li class="hs-free">🛏 ${esc(t("hs.free"))} × ${free}</li>` : ""}</ul>`}</div>`;
+  };
+  $("#view").innerHTML = `${head(t("p.housing"), t("hs.desc"), `<button class="btn ghost" data-act="print">${esc(t("print"))}</button>`)}
+    ${H.length ? `<div class="grid kpis">${kpi(t("hs.rooms"), list.filter((r) => !r.rows.every((h) => h.note)).length)}${kpi(t("hs.people"), people.length)}${kpi(t("hs.empty"), empty)}${kpi(t("hs.unlinked"), people.filter((h) => !h.employee_id).length, t("hs.unlinked.t"))}</div>
+      <div class="toolbar no-print"><input class="input" id="hsQ" placeholder="${esc(t("hs.search"))}" value="${esc(tableState.housingQ || "")}" style="max-width:320px"></div>
+      <div class="hs-grid">${show.map(card).join("") || `<div class="card empty">${esc(t("none"))}</div>`}</div>`
+    : `<div class="card empty-state"><div class="big">🏠</div><h2>${esc(t("hs.none"))}</h2><p>${esc(t("hs.none.d"))}</p>${canEdit() && !laborOnly() ? `<a class="btn" href="#import">⬆ ${esc(t("empty.go"))}</a>` : ""}</div>`}`;
+  $("#hsQ")?.addEventListener("input", (ev) => { tableState.housingQ = ev.target.value; const pos = ev.target.selectionStart; PAGES.housing(); const i = $("#hsQ"); i.focus(); i.setSelectionRange(pos, pos); });
+  $$("[data-prof]", $("#view")).forEach((a) => a.addEventListener("click", (ev) => { ev.preventDefault(); openProfile(+a.dataset.prof); }));
+};
+
 PAGES.dependents = () => listPage("dependents", "dependents", [
   { k: "name", label: f("name"), render: (x) => `<b>${esc(x.name)}</b>` },
   { k: "iqama_no", label: f("iqama_no"), num: true },
@@ -1739,7 +1770,7 @@ function aprTable(rows, withEmp = true) {
       return `<tr>${withEmp ? `<td><b>${esc(empName(EMP.get(a.employee_id)))}</b><br><small class="muted">${esc(EMP.get(a.employee_id)?.job_title || "")}</small></td>` : ""}
       <td>${esc(a.period || "—")}</td><td>${esc(a.manager_name || "")}</td><td>${aprPill(a.status)}${a.status === "completed" ? (a.hr_signed_at ? ` <span class="pill s-ok" title="${esc(a.hr_name || "")}">✍️ ${esc(t("apr.hr.ok"))}</span>` : ` <span class="pill s-near">${esc(t("apr.hr.wait"))}</span>`) : ""}</td>
       <td class="num">${a.total != null ? esc(a.total) + "%" : "—"}<br><small class="muted">${esc(a.grade ? bil(GRADES, a.grade) : "")}</small></td>
-      <td><span class="dec-t ${esc(a.decision || "")}">${esc(a.decision ? bil(DECISIONS, a.decision) : "—")}</span></td>
+      <td>${a.purpose === "performance" ? `<span class="pill">${esc(t("apr.perf"))}</span>` : `<span class="dec-t ${esc(a.decision || "")}">${esc(a.decision ? bil(DECISIONS, a.decision) : "—")}</span>`}</td>
       <td class="no-print"><span class="row-acts">
         ${tok ? `<button class="btn sm" data-aprlink="${a.id}" data-tok="${esc(tok)}" data-st="${a.status}">🔗 ${esc(t(a.status === "manager" ? "apr.sendmgr" : "apr.sendemp"))}</button>` : ""}
         ${a.status !== "manager" ? `<button class="btn ghost sm" data-aprview="${a.id}">📄 ${esc(t("apr.view"))}</button>` : ""}
@@ -1883,6 +1914,7 @@ function newAppraisal(empId) {
     <div class="body"><form id="afrm" class="form-grid">
       <label>${esc(f("employee_id"))} *<select class="input" name="employee_id" required><option value=""></option>${OPTS.employee_id().map(([v, l]) => `<option value="${v}" ${String(empId) === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
       <label>${esc(t("apr.period"))}<input class="input" name="period" value="${y}"></label>
+      <label>${esc(t("apr.kind"))}<select class="input" name="purpose"><option value="renewal">${esc(t("apr.renewal"))}</option><option value="performance">${esc(t("apr.perf"))}</option></select></label>
       <label>${esc(t("apr.manager"))} *<input class="input" name="manager_name" required></label>
       <label>${esc(t("apr.mtitle"))}<input class="input" name="manager_title"></label>
       <label class="full">${esc(t("apr.set"))}<select class="input" name="criteria_set">${Object.entries(CRITERIA_SETS).map(([k, s]) => `<option value="${k}">${esc(L() === "en" ? s.en : s.ar)}</option>`).join("")}</select></label>

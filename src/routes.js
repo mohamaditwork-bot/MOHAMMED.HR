@@ -329,9 +329,10 @@ async function loadAll(env) {
   const out = {};
   for (const [t, cfg] of Object.entries(TABLES)) out[t] = clean(await db.query(`SELECT * FROM ${t} ORDER BY ${cfg.order}`));
   out.attachments = []; // the system keeps data only — no uploaded files
+  out.housing = clean(await db.query("SELECT id, room, room_type, name, department, position, mobile, nationality, employee_id, empty, note FROM housing ORDER BY id"));
   out.storage = (await db.query("SELECT pg_database_size(current_database()) AS bytes"))[0]?.bytes ?? null;
   out.appraisals = clean(await db.query(
-    `SELECT id, employee_id, period, manager_name, manager_title, status, total, grade, decision, decision_note, employee_wish,
+    `SELECT id, employee_id, period, manager_name, manager_title, status, total, grade, decision, decision_note, employee_wish, purpose,
             manager_signed_at, employee_signed_at, hr_name, hr_signed_at, token_mgr, token_emp, expires_at, created_by, created_at FROM appraisals ORDER BY created_at DESC`));
   return out;
 }
@@ -415,7 +416,8 @@ function laborOnly(data) {
   const out = { employees: emps, attachments: [], appraisals: [], storage: null };
   for (const [t, rows] of Object.entries(data)) {
     if (t in out || !Array.isArray(rows)) continue;
-    if (["documents", "dependents", "insurance", "leaves", "movements"].includes(t)) out[t] = rows.filter((r) => ids.has(r.employee_id));
+    if (t === "housing") out[t] = rows; // the housing supervisor looks after every room
+    else if (["documents", "dependents", "insurance", "leaves", "movements"].includes(t)) out[t] = rows.filter((r) => ids.has(r.employee_id));
     else if (t === "tasks") out[t] = rows.filter((r) => r.id_no && idNos.has(String(r.id_no)));
     else out[t] = [];
   }
