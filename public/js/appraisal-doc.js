@@ -81,8 +81,9 @@ function renderAccor(v) {
     return `${g}<tr><th class="ac-c">${esc(c.ar)}${enS(c.en)}</th>
       <td>${n ? `${stars(n)}<small class="ac-lvl">${esc(STARS[n][0])}${enS(STARS[n][1])}</small>` : "—"}${note(mn[c.id])}</td><td>${note(en[c.id]) || '<span class="muted">—</span>'}</td></tr>`;
   }).join("");
+  const perf = v.purpose === "performance";
   return `<div class="report-doc appraisal-doc accor-doc">
-    <div class="report-head"><img src="/logo-navy.png" alt="Novotel"><div><b>محادثة التحقق في الفترة التجريبية — قادة المستقبل</b><span>Probationary Check Point Discussion — Future Leaders${v.criteria_name ? ` • ${esc(v.criteria_name)}` : ""}</span></div>
+    <div class="report-head"><img src="/logo-navy.png" alt="Novotel"><div><b>${perf ? "تقييم الأداء — قادة المستقبل" : "محادثة التحقق في الفترة التجريبية — قادة المستقبل"}</b><span>${perf ? "Performance Check Point — Future Leaders" : "Probationary Check Point Discussion — Future Leaders"}${v.criteria_name ? ` • ${esc(v.criteria_name)}` : ""}</span></div>
       <div class="rmeta">${v.id ? `رقم النموذج: AP-${esc(v.id)}<br>` : ""}الفترة / Period: <b>${esc(v.period || "—")}</b></div></div>
     <table class="rtable ad-info"><tbody>
       <tr><th>اسم الموظف / Heartist name</th><td>${esc(e.name_ar || "")}${e.name_en && e.name_en !== e.name_ar ? `<br><small>${esc(e.name_en)}</small>` : ""}</td><th>تاريخ المحادثة / Date of discussion</th><td>${day(v.manager_signed_at)}</td></tr>
@@ -102,7 +103,7 @@ function renderAccor(v) {
     <div class="rsum ad-result">
       <div><span>النتيجة / Score</span><b>${v.total != null ? esc(v.total) + "%" : "—"}</b></div>
       <div><span>التقدير / Rating</span><b>${bi(GRADES[v.grade])}</b></div>
-      <div class="ad-dec ${esc(v.decision || "")}"><span>قرار العقد / Contract decision</span><b>${bi(DECISIONS[v.decision])}</b></div>
+      ${perf ? "" : `<div class="ad-dec ${esc(v.decision || "")}"><span>قرار العقد / Contract decision</span><b>${bi(DECISIONS[v.decision])}</b></div>`}
     </div>
     ${v.decision_note ? `<p><b>السبب / الشروط:</b> ${esc(v.decision_note)}</p>` : ""}
     <div class="ad-sigs">
@@ -111,7 +112,7 @@ function renderAccor(v) {
       ${sigBox("توقيع المدير / Signature Manager", v.hr_sig, v.hr_name, v.hr_signed_at)}
     </div>
     <p class="small muted" style="margin-top:14px">تم التوقيع إلكترونيًا عبر منصة الموارد البشرية — نوفوتيل المدينة المنورة. Electronically signed.</p>
-    ${renewalNotice(v)}
+    ${perf ? "" : renewalNotice(v)}
   </div>`;
 }
 

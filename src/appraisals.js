@@ -90,6 +90,7 @@ function publicView(a) {
   const jd = day(a.join_date);
   return {
     role: a.role, status: a.status, period: a.period, manager_name: a.manager_name, manager_title: a.manager_title,
+    purpose: a.purpose || "renewal",
     employee: { name_ar: a.name_ar, name_en: a.name_en, job_title: a.job_title, department: a.department, join_date: jd, emp_no: a.emp_no },
     scores: a.scores, total: a.total, grade: a.grade, decision: a.decision, decision_note: a.decision_note,
     manager_comment: a.manager_comment, employee_comment: a.employee_comment,
@@ -105,15 +106,17 @@ function publicView(a) {
 }
 
 // A new appraisal waiting for the manager, with the criteria of the employee's department (or the set chosen).
-export async function createAppraisal(db, { employee_id, manager_name, manager_title, period, criteria_set, created_by, tok }) {
+export const PURPOSES = ["renewal", "performance"];
+export async function createAppraisal(db, { employee_id, manager_name, manager_title, period, criteria_set, created_by, tok, purpose }) {
   const e = (await db.query("SELECT department, job_title FROM employees WHERE id = $1", [employee_id]))[0];
   if (!e) return null;
   const setKey = CRITERIA_SETS[criteria_set] ? criteria_set : defaultSetFor(e.department, e.job_title);
   const r = await db.query(
-    `INSERT INTO appraisals (employee_id, period, manager_name, manager_title, status, token_mgr, expires_at, created_by, criteria, criteria_set)
-     VALUES ($1,$2,$3,$4,'manager',$5, now() + interval '30 days', $6, $7, $8) RETURNING id, token_mgr`,
+    `INSERT INTO appraisals (employee_id, period, manager_name, manager_title, status, token_mgr, expires_at, created_by, criteria, criteria_set, purpose)
+     VALUES ($1,$2,$3,$4,'manager',$5, now() + interval '30 days', $6, $7, $8, $9) RETURNING id, token_mgr`,
     [employee_id, String(period || "").slice(0, 60) || null, String(manager_name).trim().slice(0, 120), String(manager_title || "").slice(0, 120) || null,
-      tok && TOKEN_RE.test(tok) ? tok : token(), created_by || null, JSON.stringify(CRITERIA_SETS[setKey].criteria), setKey]
+      tok && TOKEN_RE.test(tok) ? tok : token(), created_by || null, JSON.stringify(CRITERIA_SETS[setKey].criteria), setKey,
+      PURPOSES.includes(purpose) ? purpose : "renewal"]
   );
   return r[0];
 }
@@ -147,10 +150,12 @@ export async function signRoute(req, env, audit) {
     for (const c of list) scores[c.id] = Number(body.scores?.[c.id]);
     const tot = computeTotal(scores, list);
     if (!tot) return json({ error: "قيّم كل البنود (من 1 إلى 5)" }, 400);
-    const decision = String(body.decision || "");
-    if (!DECISIONS.includes(decision)) return json({ error: "اختر قرار تجديد العقد" }, 400);
-    const note = String(body.decision_note || "").trim().slice(0, 1000) || null;
-    if (decision !== "renew" && !note) return json({ error: "اكتب السبب/الشروط" }, 400);
+    // A regular performance appraisal has no contract decision.
+    const perf = a.purpose === "performance";
+    const decision = perf ? null : String(body.decision || "");
+    if (!perf && !DECISIONS.includes(decision)) return json({ error: "اختر قرار تجديد العقد" }, 400);
+    const note = perf ? null : String(body.decision_note || "").trim().slice(0, 1000) || null;
+    if (!perf && decision !== "renew" && !note) return json({ error: "اكتب السبب/الشروط" }, 400);
     const tok = token();
     await db.query(
       `UPDATE appraisals SET scores = $1, total = $2, grade = $3, decision = $4, decision_note = $5, manager_comment = $6,
@@ -162,17 +167,24 @@ export async function signRoute(req, env, audit) {
     return json({ ok: true, next: "employee", employee_token: tok });
   }
   if (a.status !== "employee") return json({ error: a.status === "completed" ? "تم التوقيع مسبقًا" : "التقييم لسا عند المدير" }, 409);
-  const wish = String(body.wish || "");
-  if (!["renew", "not_renew"].includes(wish)) return json({ error: "اختر رغبتك في تجديد العقد" }, 400);
+  const perf = a.purpose === "performance";
+  const wish = perf ? null : String(body.wish || "");
+  if (!perf && !["renew", "not_renew"].includes(wish)) return json({ error: "اختر رغبتك في تجديد العقد" }, 400);
   await db.query(
     "UPDATE appraisals SET employee_comment = $1, employee_sig = $2, employee_signed_at = now(), status = 'completed', employee_wish = $3, employee_notes = $5 WHERE id = $4",
     [comment, sig, wish, a.id, JSON.stringify(cleanNotes(body.notes, criteriaOf(a)))]
   );
-  await db.query(
-    "INSERT INTO tasks (category, title, person, details, status, source) VALUES ('renewal', $1, $2, $3, 'open', 'appraisal')",
-    [`تقييم مكتمل — قرار العقد: ${{ renew: "تجديد", renew_conditional: "تجديد مشروط", not_renew: "عدم تجديد" }[a.decision] || a.decision}`, a.name_ar,
-      `النتيجة ${a.total}% — ${a.period || ""} — الموظف ${wish === "renew" ? "يرغب" : "لا يرغب"} بالتجديد`]
-  );
+  if (perf) {
+    await db.query(
+      "INSERT INTO tasks (category, title, person, details, status, source) VALUES ('general', $1, $2, $3, 'open', 'appraisal')",
+      [`تقييم أداء مكتمل — النتيجة ${a.total}%`, a.name_ar, `${a.period || ""} — المقيّم ${a.manager_name || ""}`]);
+  } else {
+    await db.query(
+      "INSERT INTO tasks (category, title, person, details, status, source) VALUES ('renewal', $1, $2, $3, 'open', 'appraisal')",
+      [`تقييم مكتمل — قرار العقد: ${{ renew: "تجديد", renew_conditional: "تجديد مشروط", not_renew: "عدم تجديد" }[a.decision] || a.decision}`, a.name_ar,
+        `النتيجة ${a.total}% — ${a.period || ""} — الموظف ${wish === "renew" ? "يرغب" : "لا يرغب"} بالتجديد`]
+    );
+  }
   await audit(env, { id: "sign", name: `${name} (موظف)` }, "employee_sign", "appraisals", a.id, null);
   return json({ ok: true, next: "done" });
 }
@@ -196,7 +208,7 @@ export async function appraisalsRoute(req, env, user, audit) {
       return json({ ...v, id, id_no: r[0].id_no, token_mgr: canSign ? r[0].token_mgr : null, token_emp: canSign ? r[0].token_emp : null, created_at: iso(r[0].created_at) });
     }
     const rows = await db.query(
-      `SELECT id, employee_id, period, manager_name, manager_title, status, total, grade, decision, decision_note, employee_wish,
+      `SELECT id, employee_id, period, manager_name, manager_title, status, total, grade, decision, decision_note, employee_wish, purpose,
               manager_signed_at, employee_signed_at, hr_name, hr_signed_at, token_mgr, token_emp, expires_at, created_by, created_at
          FROM appraisals ORDER BY created_at DESC`);
     // Signing links act as signatures — only people who may edit see them.
@@ -211,7 +223,7 @@ export async function appraisalsRoute(req, env, user, audit) {
     const mname = String(body.manager_name || "").trim().slice(0, 120);
     if (!mname) return json({ error: "اكتب اسم المدير المباشر" }, 400);
     // Criteria that fit the employee's department (or the set HR picked), saved with the appraisal.
-    const r = await createAppraisal(db, { employee_id: emp, manager_name: mname, manager_title: body.manager_title, period: body.period, criteria_set: body.criteria_set, created_by: user.name });
+    const r = await createAppraisal(db, { employee_id: emp, manager_name: mname, manager_title: body.manager_title, period: body.period, criteria_set: body.criteria_set, created_by: user.name, purpose: body.purpose });
     if (!r) return json({ error: "الموظف غير موجود" }, 404);
     await audit(env, user, "create", "appraisals", r.id, { employee_id: emp });
     return json({ ok: true, id: r.id, token_mgr: r.token_mgr });

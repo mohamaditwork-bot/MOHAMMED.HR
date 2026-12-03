@@ -70,6 +70,7 @@ const TYPES = [
   { key: "fixes", label: "تصحيحات يدوية", test: (names, hdr) => names.some((n) => n.trim() === "تصحيحات") || (hdr.includes("الإجراء") && hdr.includes("رقم الهوية")) },
   { key: "contracts", label: "العقود (قوى)", test: (_, hdr) => hdr.includes("Contract status") },
   { key: "casual", label: "العمالة المؤقتة (Casual)", test: (_, hdr, first) => /CASUAL LIST/i.test(first) },
+  { key: "housing", label: "سكن الموظفين والعمالة", test: (_, hdr, first) => /HOUSING DETAIL/i.test(first) || (hdr.includes("ROOM NO") && hdr.includes("TYPE OF ROOM")) },
   { key: "dependents", label: "مقيم — التابعين", test: (_, hdr) => hdr.includes("صلة القرابة") && hdr.includes("رقم إقامة رب الأسرة") },
   { key: "residents", label: "مقيم — المقيمين النشطين", test: (_, hdr) => hdr.includes("تاريخ انتهاء الجواز") && hdr.includes("تاريخ انتهاء الاقامة") },
   { key: "exitreentry", label: "تأشيرات الخروج والعودة", test: (_, hdr) => hdr.includes("مدة التأشيرة") && hdr.includes("نوع التأشيرة") },
@@ -166,6 +167,107 @@ H.contracts = async (db, wb) => {
   return { summary: `${ok} موظف عقدهم ساري`, changes: out };
 };
 
+// Housing sheet (rooms → occupants). People are matched by mobile, then by name; the room goes on the
+// employee / labourer record and the whole sheet is kept as the latest housing snapshot.
+const roomKey = (n) => String(n || "").toLowerCase().replace(/[^a-z\u0600-\u06ff ]/g, " ").split(/\s+/).filter((w) => w.length > 1 && !["md", "mohd", "mohammad", "mohammed", "muhammad", "mohamed", "mohamad"].includes(w));
+const lev = (a, b) => {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++) for (let j = 1; j <= b.length; j++)
+    d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1), i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1] ? d[i - 2][j - 2] + 1 : Infinity);
+  return d[a.length][b.length];
+};
+// How well one written name token fits a token of the record (spelling varies: Yous/Youssef, Jamal/Gamal, Suboj/Sobuj).
+const tokSim = (a, b) => {
+  if (a === b) return 1;
+  if (Math.min(a.length, b.length) >= 3 && (a.startsWith(b) || b.startsWith(a))) return 0.9;
+  if (Math.min(a.length, b.length) < 4) return 0;
+  const r = 1 - lev(a, b) / Math.max(a.length, b.length);
+  return r >= 0.7 ? r : 0;
+};
+// Score of a written name against a record's name tokens (also tries two record tokens written as one: Abdustaar = Abdus Sattar).
+const nameScore = (k, ek) => {
+  const pool = [...ek, ...ek.slice(1).map((w, i) => ek[i] + w)];
+  const parts = k.map((w) => Math.max(0, ...pool.map((x) => tokSim(w, x))));
+  // a single written name (Ikram, Ammar) must be the person's first name, not a middle one
+  const first = k.length === 1 ? tokSim(k[0], ek[0] || "") >= 0.7 : true;
+  return { s: first ? parts.reduce((a, b) => a + b, 0) / k.length : 0, strong: parts.some((x) => x >= 0.8) };
+};
+const mob9 = (v) => { const d = String(v || "").replace(/\D/g, "").slice(-9); return /^5\d{8}$/.test(d) ? d : null; };
+H.housing = async (db, wb) => {
+  const rows = sheetRows(wb.Sheets[wb.SheetNames[0]]);
+  const hi = rows.findIndex((r) => r.some((c) => /^room\s*no$/i.test(String(c || "").trim())));
+  if (hi < 0) return { summary: "ما لقيت عمود ROOM NO", changes: [] };
+  const H0 = rows[hi].map((c) => String(c || "").trim().toLowerCase());
+  const col = (re) => H0.findIndex((h) => re.test(h));
+  const cRoom = col(/^room\s*no$/), cType = col(/type of room/), cName = col(/^name$/), cDept = col(/d[e]?partment/), cPos = col(/^position$/), cMob = col(/^(number|mobile)$/), cNat = col(/^nationality$/);
+  const list = [];
+  let room = null, type = null;
+  for (const r of rows.slice(hi + 1)) {
+    const name = txt(r[cName]);
+    if (/^room\s*no$/i.test(String(r[cRoom] || "").trim()) || /^name$/i.test(name || "")) { room = null; continue; } // a repeated header (second floor)
+    if (txt(r[cRoom])) { room = txt(r[cRoom]); type = txt(r[cType]) || null; }
+    if (!name || !room) continue;
+    const empty = /^emp(t|ty|aty)$/i.test(name.replace(/\s+/g, ""));
+    const note = /gaming\s*room/i.test(name) ? "Gaming Room" : null; // a room used for something else, not beds
+    list.push({ room, type, name: note ? null : name, dept: txt(r[cDept]), pos: txt(r[cPos]), mobile: mob9(r[cMob]), nat: txt(r[cNat]), empty, note });
+  }
+  const emps = await db.query("SELECT id, kind, company, name_ar, name_en, mobile, room FROM employees WHERE status <> 'left'");
+  const byMob = new Map();
+  for (const e of emps) { const m = mob9(e.mobile); if (m) byMob.set(m, e); }
+  // Best record for a written name: must cover the name well, have one strong token, and clearly beat the next one.
+  // The «department» column of the casual rooms holds the company — it breaks ties between same-name people.
+  const nameHit = (name, dept, taken) => {
+    const k = roomKey(name);
+    if (!k.length) return null;
+    const dk = String(dept || "").toLowerCase().replace(/[^a-z]/g, "");
+    const scored = emps.filter((e) => !taken.has(e.id)).map((e) => {
+      const { s, strong } = nameScore(k, roomKey(e.name_en).concat(roomKey(e.name_ar)));
+      const co = String(e.company || "").toLowerCase().replace(/[^a-z]/g, "");
+      return { e, s: s + (dk.length > 2 && co.includes(dk) ? 0.15 : 0), strong };
+    }).filter((x) => x.strong && x.s >= 0.75).sort((a, b) => b.s - a.s);
+    if (!scored.length) return null;
+    // two people fit about as well — leave it to a person (unless only the first is a full match)
+    if (scored[1] && scored[0].s - scored[1].s < 0.12 && !(scored[0].s >= 0.99 && scored[1].s < 0.99)) return null;
+    return scored[0].e;
+  };
+  const out = [];
+  let matched = 0, filled = 0;
+  const seen = new Map(); // employee id → housing row
+  await db.query("DELETE FROM housing");
+  for (const h of list) {
+    let e = null;
+    if (!h.empty) {
+      if (!h.note) {
+        // A mobile counts only when the name agrees too — old numbers in the records can belong to someone else now.
+        const m = h.mobile && byMob.get(h.mobile);
+        const k = roomKey(h.name);
+        const mk = roomKey(m?.name_en).concat(roomKey(m?.name_ar));
+        const agrees = m && (!k.length || k.some((w) => mk.some((x) => w === x || (Math.min(w.length, x.length) >= 3 && (w.startsWith(x) || x.startsWith(w))) || 1 - lev(w, x) / Math.max(w.length, x.length) >= 0.65)));
+        e = m && !seen.has(m.id) && agrees ? m : nameHit(h.name, h.dept, seen);
+      }
+      if (e) {
+        seen.set(e.id, h); matched++;
+        if (!mob9(e.mobile) && h.mobile) {
+          await db.query("UPDATE employees SET mobile = $1, updated_at = now() WHERE id = $2", ["0" + h.mobile, e.id]);
+          filled++; out.push(`📱 ${e.name_ar || e.name_en}: الجوال ← 0${h.mobile}`);
+        } else if (h.mobile && mob9(e.mobile) !== h.mobile) out.push(`ℹ️ ${e.name_ar || e.name_en}: جوال السكن 0${h.mobile} يختلف عن النظام ${e.mobile} — ما تغيّر`);
+      } else if (!h.note) out.push(`❔ ${h.name} (غرفة ${h.room}${h.dept ? " — " + h.dept : ""}) ما لقيته في النظام`);
+    }
+    await db.query("INSERT INTO housing (room, room_type, name, department, position, mobile, nationality, employee_id, empty, note) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+      [h.room, h.type, h.empty ? null : h.name, h.dept, h.pos, h.mobile ? "0" + h.mobile : null, h.nat, e?.id ?? null, h.empty, h.note]);
+  }
+  // Room on the person's record: set for everyone in the sheet, cleared for whoever is no longer in it.
+  let roomed = 0;
+  for (const e of emps) {
+    const h = seen.get(e.id), want = h?.room ?? null;
+    if ((e.room || null) !== want) { await db.query("UPDATE employees SET room = $1, room_type = $2, updated_at = now() WHERE id = $3", [want, h?.type ?? null, e.id]); roomed++; }
+  }
+  const people = list.filter((h) => !h.empty && !h.note).length, empty = list.filter((h) => h.empty).length;
+  const rooms = new Set(list.filter((h) => !h.note).map((h) => h.room)).size;
+  return { summary: `${rooms} غرفة • ${people} ساكن • ${empty} سرير فاضي • ${matched} انربطوا بملفاتهم • ${filled} جوال انضاف • ${roomed} غرفة تحدّثت`, changes: out };
+};
+
 H.casual = async (db, wb) => {
   const map = await people(db);
   const NAT = /(i|ese|ian|ani|ino)$/i;
@@ -226,7 +328,9 @@ H.casual = async (db, wb) => {
       added++;
       out.push(`➕ عامل جديد: ${w.name} (${w.iqama}) — ${w.company || "بدون شركة"}`);
     } else {
-      await db.query("UPDATE employees SET status = 'active', company = COALESCE($1, company), updated_at = now() WHERE id = $2", [w.company, e.id]);
+      // a missing mobile is taken from the list (an existing one is never overwritten)
+      await db.query("UPDATE employees SET status = 'active', company = COALESCE($1, company), mobile = COALESCE(NULLIF(mobile, ''), $3), updated_at = now() WHERE id = $2",
+        [w.company, e.id, w.mobile ? "0" + w.mobile.slice(-9) : null]);
       updated++;
     }
     if (w.ajeer) await upsertDoc(db, e.id, "ajeer", { expiry: w.ajeer });
@@ -731,7 +835,9 @@ H.fixes = async (db, wb) => {
       if (exp > soon) { out.push(`↩ ${nm(e)}: العقد ساري لين ${exp} — مجدد من قبل`); done++; continue; }
       const r2 = await renewContractDoc(db, c, "manual");
       out.push(`🔁 ${nm(e)}: تجدد العقد سنة — من ${r2.start} إلى ${r2.end}`);
-    } else if (act === "تقييم وتجديد") {
+    } else if (act === "تقييم وتجديد" || act === "تقييم أداء") {
+      // «تقييم أداء» = regular performance appraisal (no contract decision); «تقييم وتجديد» = appraisal + renewal.
+      const purpose = act === "تقييم أداء" ? "performance" : "renewal";
       const mname = txt(val);
       if (!mname) { out.push(`❔ ${nm(e)}: اكتب اسم المدير في «القيمة»`); continue; }
       // «رمز الرابط»: a link code prepared by HR, so the manager's message can be written before the upload.
@@ -750,7 +856,7 @@ H.fixes = async (db, wb) => {
         if (mine && mine.employee_id === e.id) { out.push(`↩ ${nm(e)}: الرابط موجود من قبل (رقم ${mine.id})`); done++; continue; }
         if (mine) { out.push(`❔ ${nm(e)}: رمز الرابط مستخدم لموظف ثاني`); continue; }
       }
-      const open = (await db.query("SELECT id, status FROM appraisals WHERE employee_id = $1 AND (status <> 'completed' OR created_at > now() - interval '60 days') ORDER BY created_at DESC LIMIT 1", [e.id]))[0];
+      const open = (await db.query("SELECT id, status FROM appraisals WHERE employee_id = $1 AND COALESCE(purpose, 'renewal') = $2 AND (status <> 'completed' OR created_at > now() - interval '60 days') ORDER BY created_at DESC LIMIT 1", [e.id, purpose]))[0];
       if (open && tk && open.status === "manager") {
         // Not signed yet: move it to the current form and the prepared link (the old link stops working).
         await db.query(
@@ -761,8 +867,8 @@ H.fixes = async (db, wb) => {
         done++; continue;
       }
       if (open) { out.push(`↩ ${nm(e)}: عنده تقييم من قبل (رقم ${open.id}${open.status === "employee" ? " — المدير وقّع، بانتظار الموظف" : open.status === "completed" ? " — مكتمل" : ""})`); done++; continue; }
-      const a = await createAppraisal(db, { employee_id: e.id, manager_name: mname, manager_title: field, period: String(new Date().getFullYear()), created_by: "تصحيحات", tok: tk });
-      out.push(`📝 ${nm(e)}: انعمل تقييم وتجديد عقد — المدير ${mname} (الرابط في صفحة «التقييم وتجديد العقود»)${a ? "" : " ❔"}`);
+      const a = await createAppraisal(db, { employee_id: e.id, manager_name: mname, manager_title: field, period: String(new Date().getFullYear()), created_by: "تصحيحات", tok: tk, purpose });
+      out.push(`📝 ${nm(e)}: انعمل ${purpose === "performance" ? "تقييم أداء" : "تقييم وتجديد عقد"} — المدير ${mname} (الرابط في صفحة «التقييم وتجديد العقود»)${a ? "" : " ❔"}`);
     } else if (act === "مطابقة صحيحة") {
       // Checked on every platform: everything is correct.
       const np = { ...((await db.query("SELECT platform FROM employees WHERE id = $1", [e.id]))[0]?.platform || {}) };
