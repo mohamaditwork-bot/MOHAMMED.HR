@@ -330,6 +330,10 @@ a.btn { text-decoration: none; }
 
 /* ===== Row actions ===== */
 .row-acts { display: inline-flex; gap: 6px; }
+/* appraisal lists: status pills and row buttons may wrap instead of widening the table */
+.apr-tbl td.apr-st { white-space: normal; min-width: 110px; }
+.apr-tbl td.apr-st .pill { margin: 2px 0; }
+.apr-tbl td.apr-acts .row-acts { flex-wrap: wrap; justify-content: flex-end; }
 tbody tr .row-acts { opacity: .75; }
 tbody tr:hover .row-acts { opacity: 1; }
 

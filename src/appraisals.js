@@ -128,7 +128,8 @@ export async function signRoute(req, env, audit) {
     const a = await byToken(db, new URL(req.url).searchParams.get("token"));
     if (!a) return json({ error: "الرابط غير صحيح أو تم إلغاؤه" }, 404);
     // Once this link's step is signed, the form is only shown inside the system (signed-in users).
-    if (a.status === "completed" || (a.role === "manager" && a.status !== "manager")) return json({ done: true, role: a.role, status: a.status });
+    const perfOpen = a.purpose === "performance" && a.role === "employee" && !a.employee_signed_at; // optional acknowledgement
+    if ((a.status === "completed" && !perfOpen) || (a.role === "manager" && a.status !== "manager")) return json({ done: true, role: a.role, status: a.status, purpose: a.purpose });
     if (a.expires_at && new Date(a.expires_at) < new Date()) return json({ error: "انتهت صلاحية الرابط — اطلب رابطًا جديدًا من الموارد البشرية" }, 410);
     return json(publicView(a));
   }
@@ -159,14 +160,15 @@ export async function signRoute(req, env, audit) {
     const tok = token();
     await db.query(
       `UPDATE appraisals SET scores = $1, total = $2, grade = $3, decision = $4, decision_note = $5, manager_comment = $6,
-         manager_name = $7, manager_sig = $8, manager_signed_at = now(), status = 'employee', token_emp = $9,
+         manager_name = $7, manager_sig = $8, manager_signed_at = now(), status = $12, token_emp = $9,
          expires_at = now() + interval '30 days', manager_notes = $11 WHERE id = $10`,
-      [JSON.stringify(scores), tot.pct, tot.grade, decision, note, comment, name, sig, tok, a.id, JSON.stringify(cleanNotes(body.notes, list))]
+      [JSON.stringify(scores), tot.pct, tot.grade, decision, note, comment, name, sig, tok, a.id, JSON.stringify(cleanNotes(body.notes, list)), perf ? "completed" : "employee"]
     );
     await audit(env, { id: "sign", name: `${name} (مدير)` }, "manager_sign", "appraisals", a.id, { pct: tot.pct, decision });
-    return json({ ok: true, next: "employee", employee_token: tok });
+    return json({ ok: true, next: "employee", employee_token: tok, optional: perf });
   }
-  if (a.status !== "employee") return json({ error: a.status === "completed" ? "تم التوقيع مسبقًا" : "التقييم لسا عند المدير" }, 409);
+  const perfAck = a.purpose === "performance" && a.status === "completed" && !a.employee_signed_at;
+  if (a.status !== "employee" && !perfAck) return json({ error: a.status === "completed" ? "تم التوقيع مسبقًا" : "التقييم لسا عند المدير" }, 409);
   const perf = a.purpose === "performance";
   const wish = perf ? null : String(body.wish || "");
   if (!perf && !["renew", "not_renew"].includes(wish)) return json({ error: "اختر رغبتك في تجديد العقد" }, 400);
@@ -174,11 +176,7 @@ export async function signRoute(req, env, audit) {
     "UPDATE appraisals SET employee_comment = $1, employee_sig = $2, employee_signed_at = now(), status = 'completed', employee_wish = $3, employee_notes = $5 WHERE id = $4",
     [comment, sig, wish, a.id, JSON.stringify(cleanNotes(body.notes, criteriaOf(a)))]
   );
-  if (perf) {
-    await db.query(
-      "INSERT INTO tasks (category, title, person, details, status, source) VALUES ('general', $1, $2, $3, 'open', 'appraisal')",
-      [`تقييم أداء مكتمل — النتيجة ${a.total}%`, a.name_ar, `${a.period || ""} — المقيّم ${a.manager_name || ""}`]);
-  } else {
+  if (!perf) { // regular performance appraisals add nothing to the follow-ups
     await db.query(
       "INSERT INTO tasks (category, title, person, details, status, source) VALUES ('renewal', $1, $2, $3, 'open', 'appraisal')",
       [`تقييم مكتمل — قرار العقد: ${{ renew: "تجديد", renew_conditional: "تجديد مشروط", not_renew: "عدم تجديد" }[a.decision] || a.decision}`, a.name_ar,

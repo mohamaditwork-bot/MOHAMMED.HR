@@ -856,7 +856,10 @@ H.fixes = async (db, wb) => {
         if (mine && mine.employee_id === e.id) { out.push(`↩ ${nm(e)}: الرابط موجود من قبل (رقم ${mine.id})`); done++; continue; }
         if (mine) { out.push(`❔ ${nm(e)}: رمز الرابط مستخدم لموظف ثاني`); continue; }
       }
-      const open = (await db.query("SELECT id, status FROM appraisals WHERE employee_id = $1 AND COALESCE(purpose, 'renewal') = $2 AND (status <> 'completed' OR created_at > now() - interval '60 days') ORDER BY created_at DESC LIMIT 1", [e.id, purpose]))[0];
+      // renewal: one at a time (and not twice within 60 days); performance: repeatable once the manager has signed
+      const open = (await db.query(purpose === "performance"
+        ? "SELECT id, status FROM appraisals WHERE employee_id = $1 AND purpose = $2 AND status = 'manager' ORDER BY created_at DESC LIMIT 1"
+        : "SELECT id, status FROM appraisals WHERE employee_id = $1 AND COALESCE(purpose, 'renewal') = $2 AND (status <> 'completed' OR created_at > now() - interval '60 days') ORDER BY created_at DESC LIMIT 1", [e.id, purpose]))[0];
       if (open && tk && open.status === "manager") {
         // Not signed yet: move it to the current form and the prepared link (the old link stops working).
         await db.query(
