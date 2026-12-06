@@ -1803,13 +1803,7 @@ function shareLink(id, tok, stage) {
   const to = stage === "manager" ? mgrRec(a?.manager_name) : e; // WhatsApp / e-mail straight to that person when known
   const num = waNum(to?.mobile), mail = String(to?.email || "").trim();
   const msg = perf
-    ? (en
-      ? (stage === "manager"
-        ? `Dear ${salute(to, who, true)},\nPlease complete the performance appraisal for ${empName(e)} and sign electronically here. This is a regular appraisal; it does not include a contract-renewal decision.\n${link}\n— Human Resources, Novotel Al Madinah`
-        : `Dear ${who},\nYour performance appraisal is ready to view. You may add your comments and sign (optional):\n${link}\n— Human Resources, Novotel Al Madinah`)
-      : stage === "manager"
-      ? `السلام عليكم ${salute(to, who, false)}،\nنرجو تقييم أداء الموظف/ة ${empName(e)} والتوقيع إلكترونيًا عبر الرابط (تقييم أداء دوري — لا يتضمن قرار تجديد عقد):\n${link}\n— الموارد البشرية، نوفوتيل المدينة`
-      : `السلام عليكم ${who}،\nتقييم أدائك جاهز للاطلاع، ويمكنك إضافة ملاحظاتك والتوقيع (اختياري):\n${link}\n— الموارد البشرية، نوفوتيل المدينة`)
+    ? (stage === "manager" ? perfMgrMsg(a, e, to, who, link, en) : perfEmpMsg(a, e, link, en))
     : en
     ? (stage === "manager"
       ? `Dear ${who},\nPlease complete the performance appraisal and contract-renewal decision for ${empName(e)} and sign electronically here:\n${link}\n— Human Resources, Novotel Al Madinah`
@@ -1824,7 +1818,7 @@ function shareLink(id, tok, stage) {
         <button class="btn" id="lcp">📋 ${esc(t("apr.copy"))}</button>
         <a class="btn ghost" target="_blank" rel="noopener" href="https://wa.me/${num}?text=${encodeURIComponent(msg)}">💬 WhatsApp${num ? ` <bdi dir="ltr">${esc(to.mobile)}</bdi>` : ""}</a>
         ${num ? `<a class="btn ghost" href="sms:+${num}?&body=${encodeURIComponent(msg)}">✉️ SMS</a>` : ""}
-        <a class="btn ghost" href="mailto:${encodeURIComponent(mail)}?subject=${encodeURIComponent((perf ? (en ? "Performance appraisal — " : "تقييم الأداء — ") : en ? "Performance appraisal & contract renewal — " : "تقييم الأداء وتجديد العقد — ") + empName(e))}&body=${encodeURIComponent(msg)}"${mail ? ` title="${esc(mail)}"` : ""}>✉️ ${esc(t("apr.email"))}</a>
+        <a class="btn ghost" href="mailto:${encodeURIComponent(mail)}?subject=${encodeURIComponent((perf ? (en ? "Performance Appraisal — " : "تقييم الأداء الدوري — ") : en ? "Performance appraisal & contract renewal — " : "تقييم الأداء وتجديد العقد — ") + empName(e))}&body=${encodeURIComponent(msg)}"${mail ? ` title="${esc(mail)}"` : ""}>✉️ ${esc(t("apr.email"))}</a>
         <a class="btn ghost" target="_blank" rel="noopener" href="${esc(link)}">↗ ${esc(t("apr.open"))}</a>
         ${canEdit() ? `<button class="btn ghost" id="lnew">↻ ${esc(t("apr.renew"))}</button>` : ""}
       </div><p class="muted small">${esc(t("apr.expires"))}: ${esc(fmtDate(a?.expires_at))}</p></div>`);
@@ -1846,10 +1840,51 @@ const salute = (p, name, en) => {
   if (/chef/.test(title)) return en ? `Chef ${first}` : `الشيف ${name}`;
   return en ? `${p.gender === "أنثى" ? "Ms." : "Mr."} ${first}` : `أ. ${name}`;
 };
-// Short bilingual message asking the employee to review and sign (regular appraisal: to view, signing optional).
-const empSignMsg = (e, link, perf = false) => {
+// Regular (performance) appraisal messages: formal plain text for WhatsApp / SMS / e-mail, in the site language.
+const perfDear = (p, name, en) => (en ? `Dear ${salute(p, name, true)},` : `السلام عليكم ورحمة الله وبركاته،\n${salute(p, name, false)} ${p?.gender === "أنثى" ? "المحترمة" : "المحترم"}،`);
+const perfSign = (en) => (en ? "Best regards,\nTalent & Culture\nNovotel Al Madinah" : "إدارة الموارد البشرية (Talent & Culture)\nنوفوتيل المدينة المنورة");
+const perfUntil = (list) => { const d = list.map((a) => a?.expires_at).filter(Boolean).sort()[0]; return d ? fmtDate(d) : ""; };
+const perfHow = (en) => (en ? "The link opens on mobile or computer. Please rate each competency from 1 to 4 stars, add your comments, and sign electronically."
+  : "يفتح الرابط من الجوال أو الكمبيوتر؛ يُرجى تقييم كل كفاءة من 1 إلى 4 نجوم، وإضافة ملاحظاتكم، ثم التوقيع إلكترونيًا.");
+const perfNote = (until, many, en) => (en
+  ? `Please note that this is a regular performance appraisal and does not include a contract-renewal decision.${until ? ` The link${many ? "s are" : " is"} valid until ${until}.` : ""}`
+  : `علمًا بأن هذا تقييم أداء دوري ولا يتضمن قرار تجديد العقد${until ? `، ${many ? "والروابط صالحة" : "والرابط صالح"} حتى ${until}` : ""}.`);
+// Department in the message language (departments are stored in Arabic; a few came in English).
+const DEPT_EN = { "الصيانة": "Engineering", "المطبخ الرئيسي": "Main Kitchen", "المكتب الأمامي": "Front Office", "التدبير الفندقي": "Housekeeping", "الأغذية والمشروبات": "Food & Beverage",
+  "المالية": "Finance", "المالية والمشتريات": "Finance & Procurement", "المبيعات والتسويق": "Sales & Marketing", "الموارد البشرية": "Human Resources", "الحجوزات": "Reservations",
+  "تقنية المعلومات": "IT", "الإدارة العليا": "Executive Office", "الأمن والسلامة": "Security & Safety", "مغسلة النزلاء": "Guest Laundry", "الستيوارد": "Stewarding" };
+const deptIn = (d, en) => {
+  d = String(d || "").trim();
+  if (en) { const x = DEPT_EN[d] || d; return /[؀-ۿ]/.test(x) ? "" : x; }
+  return Object.keys(DEPT_EN).find((k) => DEPT_EN[k].toLowerCase() === d.toLowerCase()) || d;
+};
+// To the manager, one employee: details block, link, instructions.
+const perfMgrMsg = (a, e, boss, name, link, en) => {
+  const det = (en ? [["Name", empName(e)], ["Position", e?.job_title], ["Department", deptIn(e?.department, true)], ["Appraisal period", a?.period]]
+    : [["الاسم", empName(e)], ["المسمى الوظيفي", e?.job_title], ["القسم", deptIn(e?.department, false)], ["فترة التقييم", a?.period]])
+    .filter((r) => r[1]).map((r) => `${r[0]}: ${r[1]}`).join("\n");
+  return en
+    ? `${perfDear(boss, name, true)}\n\nKindly complete the regular performance appraisal for the following team member:\n${det}\n\nAppraisal link:\n${link}\n\n${perfHow(true)}\n${perfNote(perfUntil([a]), false, true)}\n\nThank you for your cooperation.\n\n${perfSign(true)}`
+    : `${perfDear(boss, name, false)}\n\nنأمل منكم التكرم بإكمال تقييم الأداء الدوري ${e?.gender === "أنثى" ? "للموظفة التالية" : "للموظف التالي"}:\n${det}\n\nرابط التقييم:\n${link}\n\n${perfHow(false)}\n${perfNote(perfUntil([a]), false, false)}\n\nشاكرين لكم حسن تعاونكم،\n${perfSign(false)}`;
+};
+// To the employee once the manager has signed: view it; comments and signature are optional.
+const perfEmpMsg = (a, e, link, en) => {
+  const until = perfUntil([a]), per = a?.period ? (en ? ` for ${a.period}` : ` لفترة ${a.period}`) : "";
+  return en
+    ? `${perfDear(e, e?.name_en || empName(e), true)}\n\nWe would like to inform you that your regular performance appraisal${per} has been completed by your line manager. You can view it using the link below:\n${link}\n\nYou are welcome to add your comments and sign the appraisal; this step is optional.${until ? ` The link is valid until ${until}.` : ""}\n\n${perfSign(true)}`
+    : `${perfDear(e, e?.name_ar || empName(e), false)}\n\nنود إشعاركم بأن تقييم أدائكم الدوري${per} قد اكتمل من قِبل مديركم المباشر، ويمكنكم الاطلاع عليه عبر الرابط التالي:\n${link}\n\nيسعدنا إضافة ملاحظاتكم والتوقيع على التقييم، علمًا بأن ذلك اختياري${until ? `، والرابط صالح حتى ${until}` : ""}.\n\nمع خالص التحية،\n${perfSign(false)}`;
+};
+// To the manager, all their pending employees in one message.
+const perfMgrAll = (list, boss, name, en) => {
+  const one = list.length === 1, until = perfUntil(list);
+  const items = list.map((a, i) => { const e = EMP.get(a.employee_id); return `${i + 1}. ${empName(e)}${e?.job_title ? ` — ${e.job_title}` : ""}\n${signLink(a.token_mgr)}`; }).join("\n\n");
+  return en
+    ? `${perfDear(boss, name, true)}\n\nKindly complete the regular performance appraisal (Accor Future Leaders form) for the following ${one ? "team member using the link below" : "team members using each employee's link"}:\n\n${items}\n\n${perfHow(true)} After signing, you may share the employee's link with them to view the appraisal and add their comments (optional).\n${perfNote(until, !one, true)}\n\nThank you for your cooperation.\n\n${perfSign(true)}`
+    : `${perfDear(boss, name, false)}\n\nنأمل منكم التكرم بإكمال تقييم الأداء الدوري (نموذج قادة المستقبل — أكور) ${one ? "لعضو فريقكم التالي، وذلك بالضغط على الرابط" : "لأعضاء فريقكم التالية أسماؤهم، وذلك بالضغط على رابط كل موظف"}:\n\n${items}\n\n${perfHow(false)} وبعد التوقيع يمكنكم مشاركة رابط الموظف معه للاطلاع وإضافة ملاحظاته (اختياري).\n${perfNote(until, !one, false)}\n\nشاكرين لكم حسن تعاونكم،\n${perfSign(false)}`;
+};
+// Short bilingual message asking the employee to review and sign the renewal appraisal.
+const empSignMsg = (e, link) => {
   const ar = e?.name_ar || e?.name_en || "", en = e?.name_en || e?.name_ar || "";
-  if (perf) return `السلام عليكم ${ar}، تقييم أدائك جاهز للاطلاع، ويمكنك إضافة ملاحظاتك والتوقيع (اختياري):\n${link}\n\nDear ${en}, your performance appraisal is ready to view; you may add your comments and sign (optional):\n${link}\n— الموارد البشرية، نوفوتيل المدينة / HR, Novotel Al Madinah`;
   return `السلام عليكم ${ar}، تقييم أدائك وقرار تجديد عقدك جاهز للاطلاع والتوقيع:\n${link}\n\nDear ${en}, your performance appraisal & contract renewal is ready to review and sign:\n${link}\n— الموارد البشرية، نوفوتيل المدينة / HR, Novotel Al Madinah`;
 };
 // Every appraisal waiting for the employee: name, mobile, link, and WhatsApp / SMS straight to their number.
@@ -1858,7 +1893,7 @@ function employeeMessages(kind = "renewal") {
   const list = (D.appraisals || []).filter((a) => want(a) && a.token_emp && EMP.has(a.employee_id))
     .sort((x, y) => String(x.manager_name || "").localeCompare(String(y.manager_name || "")) || empName(EMP.get(x.employee_id)).localeCompare(empName(EMP.get(y.employee_id))));
   if (!list.length) return toast(t("apr.none"), true);
-  const rows = list.map((a) => { const e = EMP.get(a.employee_id), link = signLink(a.token_emp); return { a, e, link, num: waNum(e?.mobile), msg: empSignMsg(e, link, kind === "performance") }; });
+  const rows = list.map((a) => { const e = EMP.get(a.employee_id), link = signLink(a.token_emp); return { a, e, link, num: waNum(e?.mobile), msg: kind === "performance" ? perfEmpMsg(a, e, link, L() === "en") : empSignMsg(e, link) }; });
   const all = rows.map((r, i) => `${i + 1}. ${empName(r.e)} — ${r.e?.mobile || "—"}\n${r.link}`).join("\n\n");
   let group = "";
   const m = modal(`<header><h3>📱 ${esc(t(kind === "performance" ? "apr.empmsg.opt" : "apr.empmsg"))} (${rows.length})</h3><button class="x" data-close>×</button></header>
@@ -1900,13 +1935,11 @@ function managerMail(kind = "renewal") {
     const items = list.map((a, i) => { const e = EMP.get(a.employee_id); return `${i + 1}. ${empName(e)} — ${e?.job_title || ""}\n${signLink(a.token_mgr)}`; }).join("\n\n");
     const en = L() === "en";
     const msg = perf
-      ? (en
-        ? `Dear ${salute(boss, name, true)},\n\nPlease complete the performance appraisal (Accor Future Leaders form) for the following team members and sign electronically using their links. This is a regular appraisal; it does not include a contract-renewal decision.\n\n${items}\n\nEach link is valid for 30 days. After you sign, you may send the employee their link to view it and add comments (optional).\n\nThank you,\nHuman Resources — Novotel Al Madinah`
-        : `السلام عليكم ${salute(boss, name, false)}،\n\nنرجو تقييم أداء الموظفين التالية أسماؤهم والتوقيع إلكترونيًا عبر رابط كل موظف. هذا تقييم أداء دوري (نموذج قادة المستقبل — أكور)، ولا يتضمن قرار تجديد عقد.\n\n${items}\n\nكل رابط صالح لمدة 30 يومًا، وبعد توقيعك يمكنك إرسال رابط الموظف له للاطلاع وإضافة ملاحظاته (اختياري).\n\nمع الشكر والتقدير،\nالموارد البشرية — نوفوتيل المدينة المنورة`)
+      ? perfMgrAll(list, boss, name, en)
       : en
       ? `Dear ${name},\n\nPlease complete the performance appraisal and contract-renewal decision for the following employees and sign electronically using their links:\n\n${items}\n\nEach link is valid for 30 days. After you sign, the employee receives their part.\n\nThank you,\nHuman Resources — Novotel Al Madinah`
       : `السلام عليكم أ. ${name}،\n\nنرجو تقييم أداء الموظفين التالية أسماؤهم وتحديد قرار تجديد عقودهم، والتوقيع إلكترونيًا عبر رابط كل موظف:\n\n${items}\n\nكل رابط صالح لمدة 30 يومًا، وبعد توقيعك يُرسل الجزء الخاص بالموظف.\n\nمع الشكر والتقدير،\nالموارد البشرية — نوفوتيل المدينة المنورة`;
-    const subject = perf ? (en ? "Performance Appraisal" : "تقييم الأداء") : en ? "Performance appraisal & contract renewal" : "تقييم الأداء وتجديد العقود";
+    const subject = perf ? (list.length === 1 ? (en ? "Performance Appraisal — " : "تقييم الأداء الدوري — ") + empName(EMP.get(list[0].employee_id)) : en ? `Performance Appraisals — ${list.length} team members` : `تقييم الأداء الدوري لأعضاء فريقكم (${list.length})`) : en ? "Performance appraisal & contract renewal" : "تقييم الأداء وتجديد العقود";
     $("#mmTxt", m.root).value = msg;
     $("#mmMail", m.root).href = `mailto:${encodeURIComponent(boss?.email || "")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(msg)}`;
     $("#mmWa", m.root).href = `https://wa.me/${waNum(boss?.mobile)}?text=${encodeURIComponent(msg)}`;
