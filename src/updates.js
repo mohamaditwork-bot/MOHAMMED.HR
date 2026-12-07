@@ -725,6 +725,8 @@ H.master = async (db, wb) => {
 //   حذف من التأمين → deleted from the medical insurance policy: the member and the dependents under the same
 //                    membership leave the insurance list (kept in the recycle bin) — works after «حذف» too
 //   إنجاز          → the person's open follow-ups are done (only those whose title contains «الحقل», when given)
+//   عاد            → back in the Kingdom (no longer counted as outside on an exit/re-entry visa)
+//   سكن            → the name the person is written under in the housing sheet (القيمة), linked now and on later uploads
 const FIX_FIELDS = { "الاسم عربي": "name_ar", "الاسم": "name_ar", "الاسم إنجليزي": "name_en", "الجوال": "mobile", "الإيميل": "email", "القسم": "department", "القطاع": "sector", "المسمى": "job_title", "المسمى الوظيفي": "job_title", "مهنة قوى": "qiwa_job", "مهنة الإقامة": "iqama_job", "الجنسية": "nationality", "الجنس": "gender", "الميلاد": "birth_date", "الانضمام": "join_date", "المباشرة": "start_date", "الدرجة": "grade", "الإجازة": "leave_days", "الأساسي": "basic_salary", "الراتب الأساسي": "basic_salary", "السكن": "housing", "النقل": "transport", "الإجمالي": "total_salary", "الراتب الإجمالي": "total_salary", "البنك": "bank", "الآيبان": "iban", "الشركة": "company", "الرقم الوظيفي": "emp_no", "ساعات العمل": "work_hours", "ملاحظات": "notes" };
 const FIX_DOCS = { "الإقامة": "iqama", "الجواز": "passport", "الشهادة الصحية": "health", "أجير": "ajeer", "رخصة العمل": "work_permit", "العقد": "contract", "التأمين": "insurance" };
 
@@ -832,6 +834,13 @@ H.fixes = async (db, wb) => {
       np.exempt_reason = { ...(np.exempt_reason || {}), [type]: why || "لا ينطبق" };
       await db.query("UPDATE employees SET platform = $1, updated_at = now() WHERE id = $2", [JSON.stringify(np), e.id]);
       out.push(`🚫 ${nm(e)}: ${field} — لا ينطبق${why ? ` (${why})` : ""}`);
+    } else if (act === "عاد" || act === "رجع") {
+      // Back in the Kingdom after an exit/re-entry trip (the next Muqeem file confirms or corrects it).
+      const np = platformOf((await db.query("SELECT platform FROM employees WHERE id = $1", [e.id]))[0]);
+      np.outside_ksa = "لا";
+      await db.query("UPDATE employees SET platform = $1, updated_at = now() WHERE id = $2", [JSON.stringify(np), e.id]);
+      await db.query("UPDATE documents SET details = COALESCE(details, '{}'::jsonb) || $1::jsonb WHERE employee_id = $2 AND doc_type = 'exit_reentry'", [JSON.stringify({ outside: "لا" }), e.id]);
+      out.push(`🛬 ${nm(e)}: رجع المملكة${why ? ` (${why})` : ""}`);
     } else if (act === "سكن") {
       // The name this person is written under in the housing sheet (TARIQ = Tarek …): linked now and on every later upload.
       const alias = txt(val), key = roomKey(alias).join(" ");
