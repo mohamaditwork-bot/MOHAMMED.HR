@@ -14,7 +14,7 @@ export function aiConfigured(env) {
 export const aiProvider = (env) => (env.GEMINI_API_KEY ? "gemini" : env.ANTHROPIC_API_KEY ? "claude" : null);
 
 // Text summary of the database for the model.
-export function buildContext({ employees, documents, jobs, applicants, rules, tasks, leaves = [], appraisals = [] }, settings, { strict = false } = {}) {
+export function buildContext({ employees, documents, jobs, applicants, rules, tasks, appraisals = [] }, settings, { strict = false } = {}) {
   const active = employees.filter((e) => e.status !== "left");
   const staff = active.filter((e) => e.kind === "staff");
   const labor = active.filter((e) => e.kind === "labor");
@@ -54,13 +54,8 @@ export function buildContext({ employees, documents, jobs, applicants, rules, ta
   const renewedNow = contracts.filter((d) => (d.details?.renewals || []).length).length;
   lines.push(`- Contracts already renewed by the system: ${renewedNow}`);
 
-  const onLeave = leaves.filter((l) => l.status === "approved" && String(l.start_date) <= today && String(l.end_date) >= today && byId.has(l.employee_id));
-  const upcoming = leaves.filter((l) => l.status !== "rejected" && String(l.start_date) > today && byId.has(l.employee_id));
-  const pending = leaves.filter((l) => l.status === "pending" && byId.has(l.employee_id));
-  lines.push(`\n## Leaves: on leave today ${onLeave.length}, upcoming ${upcoming.length}, pending approval ${pending.length}`);
-  for (const l of [...onLeave, ...upcoming].slice(0, 30)) lines.push(`- ${byId.get(l.employee_id).name_ar}: ${l.leave_type} ${String(l.start_date).slice(0, 10)} → ${String(l.end_date).slice(0, 10)}${l.outside_ksa ? " (outside KSA)" : ""} [${l.status}]`);
   const outside = active.filter((e) => e.platform?.outside_ksa === "نعم");
-  if (outside.length) lines.push(`Outside KSA now (Muqeem): ${outside.map((e) => e.name_ar).join("، ")}`);
+  if (outside.length) lines.push(`\n## Outside KSA now (Muqeem): ${outside.map((e) => e.name_ar).join("، ")}`);
 
   if (appraisals.length) {
     lines.push(`\n## Performance appraisals (${appraisals.length})`);
@@ -107,7 +102,7 @@ const MODE_TASK = {
 };
 
 const SYSTEM = `You are the HR assistant inside the HR control panel of a hotel in Saudi Arabia.
-You help the HR team understand and act on their data: Saudization (Nitaqat and profession localization), document expiries (iqama, passport, work permits, health certificates, contracts, Ajeer), contract renewals and leavers, leaves and travel, performance appraisals, recruitment and workforce analysis.
+You help the HR team understand and act on their data: Saudization (Nitaqat and profession localization), document expiries (iqama, passport, work permits, health certificates, contracts, Ajeer), contract renewals and leavers, travel outside KSA, performance appraisals, recruitment and workforce analysis.
 Rules:
 - Answer in the user's language (Arabic or English). Use clear headings and short bullet points.
 - Base every number on the data snapshot you are given. If the data does not contain something, say so plainly instead of guessing.

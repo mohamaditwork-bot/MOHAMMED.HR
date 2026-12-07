@@ -210,6 +210,11 @@ tfoot td { font-weight: 700; background: var(--surface-2); }
 .s-expired { background: var(--red-bg); color: var(--red); }
 .s-near { background: var(--orange-bg); color: var(--orange); }
 .s-ok { background: var(--green-bg); color: var(--green); }
+/* finished follow-ups */
+tr.row-done td { background: var(--green-bg); }
+tr.row-done td:first-child { box-shadow: inset -3px 0 0 var(--green); }
+[dir=ltr] tr.row-done td:first-child { box-shadow: inset 3px 0 0 var(--green); }
+@media print { tr.row-done td { -webkit-print-color-adjust: exact; print-color-adjust: exact; } }
 .s-none, .s-used { background: var(--grey-bg); color: var(--muted); }
 .s-info { background: var(--blue-bg); color: var(--blue); }
 .badge { display: inline-block; min-width: 22px; text-align: center; padding: 1px 7px; border-radius: 99px; font-size: 11px; background: rgba(255, 255, 255, .14); }

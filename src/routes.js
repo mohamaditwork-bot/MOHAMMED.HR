@@ -342,6 +342,20 @@ export async function getSettings(env) {
       await env.HR.put("settings", JSON.stringify(s));
     } catch (e) { console.error("rev 16 update failed", e); }
   }
+  // rev 17 (owner request): the leaves feature is removed. Every current leave record moves to the recycle
+  // bin (restorable from there) in one statement, so a record is never lost or binned twice. The table stays.
+  if ((s.settings_rev || 0) < 17) {
+    try {
+      const db = await getDb(env);
+      await db.query(`WITH gone AS (DELETE FROM leaves RETURNING *)
+        INSERT INTO trash (entity, entity_id, label, data, extra_count, deleted_by)
+        SELECT 'leaves', g.id::text, COALESCE(e.name_ar, e.name_en, '—') || ' — ' || to_char(g.start_date, 'YYYY-MM-DD'),
+               jsonb_build_object('row', to_jsonb(g), 'related', '{}'::jsonb), 0, 'النظام'
+        FROM gone g LEFT JOIN employees e ON e.id = g.employee_id`);
+      s = { ...s, settings_rev: 17 };
+      await env.HR.put("settings", JSON.stringify(s));
+    } catch (e) { console.error("rev 17 update failed", e); }
+  }
   return { ...DEFAULT_SETTINGS, ...s };
 }
 
@@ -438,14 +452,14 @@ function laborOnly(data) {
   for (const [t, rows] of Object.entries(data)) {
     if (t in out || !Array.isArray(rows)) continue;
     if (t === "housing") out[t] = rows; // the housing supervisor looks after every room
-    else if (["documents", "dependents", "insurance", "leaves", "movements"].includes(t)) out[t] = rows.filter((r) => ids.has(r.employee_id));
+    else if (["documents", "dependents", "insurance", "movements"].includes(t)) out[t] = rows.filter((r) => ids.has(r.employee_id));
     else if (t === "tasks") out[t] = rows.filter((r) => r.id_no && idNos.has(String(r.id_no)));
     else out[t] = [];
   }
   return out;
 }
 const LABOR_ROLES = new Set(["labor_viewer", "labor_editor"]);
-const LABOR_TABLES = new Set(["employees", "documents", "dependents", "insurance", "leaves", "movements"]);
+const LABOR_TABLES = new Set(["employees", "documents", "dependents", "insurance", "movements"]);
 const LABOR_ONLY = "هذي الصلاحية للعمالة فقط";
 async function isLaborEmp(db, empId) {
   const id = parseInt(empId, 10);
@@ -494,6 +508,7 @@ async function rows(req, env) {
   if (u instanceof Response) return u;
   const laborEd = write && u.role === "labor_editor";
   if (write && !laborEd && !roleAtLeast(u.role, "editor")) return json({ error: "ما عندك صلاحية تعديل" }, 403);
+  if (write && table === "leaves" && req.method !== "DELETE") return json({ error: "خيار الإجازات محذوف من النظام" }, 410);
   const db = await getDb(env);
 
   if (req.method === "GET") return json({ rows: clean(await db.query(`SELECT * FROM ${table} ORDER BY ${cfg.order}`)) });
@@ -672,7 +687,7 @@ async function ai(req, env) {
     return json({ error: "اكتب سؤالك" }, 400);
   }
   try {
-    const out = await askClaude(env, { messages, context: buildContext({ ...data, rules: data.saud_rules, leaves: data.leaves, appraisals: data.appraisals }, st, { strict: aiProvider(env) === "gemini" }), mode, lang });
+    const out = await askClaude(env, { messages, context: buildContext({ ...data, rules: data.saud_rules, appraisals: data.appraisals }, st, { strict: aiProvider(env) === "gemini" }), mode, lang });
     if (mode === "screen" && out.text) {
       const db = await getDb(env);
       await db.query("UPDATE applicants SET ai_summary = $1 WHERE id = $2", [out.text.slice(0, 8000), parseInt(body.applicant_id, 10)]);
