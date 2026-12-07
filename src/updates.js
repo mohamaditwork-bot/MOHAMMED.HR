@@ -183,7 +183,10 @@ const tokSim = (a, b) => {
   if (Math.min(a.length, b.length) >= 3 && (a.startsWith(b) || b.startsWith(a))) return 0.9;
   if (Math.min(a.length, b.length) < 4) return 0;
   const r = 1 - lev(a, b) / Math.max(a.length, b.length);
-  return r >= 0.7 ? r : 0;
+  if (r >= 0.7) return r;
+  // vowels written another way (Suboj/Sobuj): the same consonants in the same order
+  const ca = a.replace(/[aeiouy]/g, ""), cb = b.replace(/[aeiouy]/g, "");
+  return ca.length >= 3 && ca === cb ? 0.8 : 0;
 };
 // Score of a written name against a record's name tokens (also tries two record tokens written as one: Abdustaar = Abdus Sattar).
 const nameScore = (k, ek) => {
@@ -273,7 +276,7 @@ H.casual = async (db, wb) => {
   const NAT = /(i|ese|ian|ani|ino)$/i;
   const today = new Date().toISOString().slice(0, 10);
   // "4/23/2026" (month first), "21/11/2026", "21/11/Trail" (on trial since that day) or an ISO date.
-  const cdate = (v) => {
+  const cdate = (v, join = false) => {
     const s = txt(v);
     if (!s) return { d: null };
     let d = null, trial = /trai?l/i.test(s);
@@ -281,31 +284,35 @@ H.casual = async (db, wb) => {
     if (ISO.test(s.slice(0, 10))) d = s.slice(0, 10);
     else if (m) { let [a, b] = [+m[1], +m[2]]; if (b > 12) [a, b] = [b, a]; d = `${m[3]}-${pad(b)}-${pad(a)}`; }
     else if ((m = s.match(/^(\d{1,2})\/(\d{1,2})\//))) d = `${today.slice(0, 4)}-${pad(+m[2])}-${pad(+m[1])}`;
-    // A joining date far in the future is a typo in the year.
-    if (d && d > today && (Date.parse(d) - Date.parse(today)) / 864e5 > 60) d = `${+d.slice(0, 4) - 1}${d.slice(4)}`;
+    // A joining date far in the future is a typo in the year (an Ajeer expiry is meant to be in the future).
+    if (join && d && d > today && (Date.parse(d) - Date.parse(today)) / 864e5 > 60) d = `${+d.slice(0, 4) - 1}${d.slice(4)}`;
     return { d, trial };
   };
   const parse = (ws, left) => {
     const all = sheetRows(ws);
-    const hi = all.findIndex((r) => r.some((c) => /^joining date$/i.test(String(c ?? "").trim())));
+    // Columns by header (newer lists put a staff «ID No» before «Name»); the old fixed places when there is none.
+    const hi = all.findIndex((r) => r.some((c) => /^(name|joining date)$/i.test(String(c ?? "").trim())));
     const hdr = hi >= 0 ? all[hi].map((c) => String(c ?? "").trim().toLowerCase()) : null;
     const col = (re) => (hdr ? hdr.findIndex((h) => re.test(h)) : -1);
-    const cJoin = col(/^joining date$/), cAjeer = col(/^ajeer (expiry )?date$/);
+    const cJoin = col(/^joining date$/), cAjeer = col(/^ajeer (last |expiry )?date$/), cReason = col(/^reason$/);
+    const cName = col(/^name$/) >= 0 ? col(/^name$/) : 1;
+    const cDept = col(/^department$/) >= 0 ? col(/^department$/) : cName + 1;
+    const cPos = col(/^position$/) >= 0 ? col(/^position$/) : cName + 2;
     const rows = hi >= 0 ? all.slice(hi + 1) : all.slice(2);
     const out = [];
     for (const r of rows) {
-      const name = txt(r[1]);
-      if (!name || name === "Name") continue;
-      const cells = r.slice(4).map(txt);
+      const name = txt(r[cName]);
+      if (!name || /^name$/i.test(name)) continue;
+      const cells = r.slice(cPos + 1).map(txt);
       const iqama = r.map(idOf).find((x) => x && x.startsWith("2"));
       const dates = r.filter((c) => typeof c === "string" && ISO.test(c));
       const ni = cells.findIndex((c) => c && NAT.test(c) && !/\d/.test(c));
       const nationality = ni >= 0 ? cells[ni] : null;
       const company = ni >= 0 ? cells.slice(ni + 1).find((c) => c && !/\d/.test(c) && !/^(yes|no)$/i.test(c)) : null;
       const mobile = r.map(txt).find((c) => c && /^5\d{8}/.test(c.replace(/\D/g, "")) && c.replace(/\D/g, "").length === 9);
-      const jd = cJoin >= 0 ? cdate(r[cJoin]) : { d: dates[0] || null };
+      const jd = cJoin >= 0 ? cdate(r[cJoin], true) : { d: dates[0] || null };
       const ad = cAjeer >= 0 ? cdate(r[cAjeer]).d : dates[1] || null;
-      out.push({ name, dept: txt(r[2]), pos: txt(r[3]), iqama, nationality, company, mobile: mobile ? mobile.replace(/\D/g, "") : null, join: jd.d, trial: jd.trial, ajeer: left ? null : ad, reason: left ? txt(r[r.length - 1]) : null });
+      out.push({ name, dept: txt(r[cDept]), pos: txt(r[cPos]), iqama, nationality, company, mobile: mobile ? mobile.replace(/\D/g, "") : null, join: jd.d, trial: jd.trial, ajeer: left ? null : ad, reason: left ? txt(cReason >= 0 ? r[cReason] : r[r.length - 1]) : null });
     }
     return out;
   };
@@ -708,6 +715,7 @@ H.master = async (db, wb) => {
 //   إلغاء قيد الإصدار → undo «قيد الإصدار» for a document (الحقل = which document)
 //   حذف من التأمين → deleted from the medical insurance policy: the member and the dependents under the same
 //                    membership leave the insurance list (kept in the recycle bin) — works after «حذف» too
+//   إنجاز          → the person's open follow-ups are done (only those whose title contains «الحقل», when given)
 const FIX_FIELDS = { "الاسم عربي": "name_ar", "الاسم": "name_ar", "الاسم إنجليزي": "name_en", "الجوال": "mobile", "الإيميل": "email", "القسم": "department", "القطاع": "sector", "المسمى": "job_title", "المسمى الوظيفي": "job_title", "مهنة قوى": "qiwa_job", "مهنة الإقامة": "iqama_job", "الجنسية": "nationality", "الجنس": "gender", "الميلاد": "birth_date", "الانضمام": "join_date", "المباشرة": "start_date", "الدرجة": "grade", "الإجازة": "leave_days", "الأساسي": "basic_salary", "الراتب الأساسي": "basic_salary", "السكن": "housing", "النقل": "transport", "الإجمالي": "total_salary", "الراتب الإجمالي": "total_salary", "البنك": "bank", "الآيبان": "iban", "الشركة": "company", "الرقم الوظيفي": "emp_no", "ساعات العمل": "work_hours", "ملاحظات": "notes" };
 const FIX_DOCS = { "الإقامة": "iqama", "الجواز": "passport", "الشهادة الصحية": "health", "أجير": "ajeer", "رخصة العمل": "work_permit", "العقد": "contract", "التأمين": "insurance" };
 
@@ -724,6 +732,16 @@ H.fixes = async (db, wb) => {
     let val = r["القيمة"];
     const e = map.get(id);
     if (!act) continue;
+    if (act === "إنجاز" || act === "منجز") {
+      // Finished: close the person's open follow-ups (only those whose title contains «الحقل», when given).
+      const open = await db.query("SELECT id, title FROM tasks WHERE status = 'open' AND id_no = $1 ORDER BY id", [id]);
+      const hit = field ? open.filter((t) => String(t.title || "").includes(field)) : open;
+      for (const t of hit) await db.query("UPDATE tasks SET status = 'done' WHERE id = $1", [t.id]);
+      const who = e ? nm(e) : txt(r["الاسم"]) || id;
+      out.push(hit.length ? `✅ ${who}: ${hit.map((t) => t.title).join(" • ")} — متابعة منجزة${why ? ` (${why})` : ""}` : `↩ ${who}: ما فيه متابعة مفتوحة${field ? ` «${field}»` : ""}`);
+      done++;
+      continue;
+    }
     if (act === "إرجاع") {
       if (!/^[12]\d{9}$/.test(id)) { out.push(`❔ ${txt(r["الاسم"]) || id}: رقم الهوية غير صحيح`); continue; }
       await removeLeftIds(db, [id]);
