@@ -321,6 +321,27 @@ export async function getSettings(env) {
       await env.HR.put("settings", JSON.stringify(s));
     } catch (e) { console.error("rev 15 update failed", e); }
   }
+  // rev 16 (owner request): a read-only account for the Director of Operations (looked up by job title, as for
+  // the GM in rev 11). Username = ID number, first password = ID number, changed at first sign-in, then two-step
+  // verification. An existing or deleted account is left alone.
+  if ((s.settings_rev || 0) < 16) {
+    try {
+      const db = await getDb(env);
+      const ops = await db.query(
+        "SELECT id_no, name_ar, name_en FROM employees WHERE status <> 'left' AND kind = 'staff' AND job_title ~* 'di?e?r?e?c?tor\\s+of\\s+operation'");
+      const users = await getUsers(env);
+      const removed = new Set((await env.HR.get("users_removed", "json")) || []);
+      const p = ops.length === 1 ? ops[0] : null, id = String(p?.id_no || "");
+      if (p && /^[12]\d{9}$/.test(id) && !users[id] && !removed.has(id)) {
+        const name = p.name_ar || p.name_en || id;
+        users[id] = { name, role: "viewer", hash: await hashPassword(id), must_change: true, sv: 1 };
+        await saveUsers(env, users);
+        await audit(env, { name: "النظام" }, "create", "user", id, { name, role: "viewer" });
+      }
+      s = { ...s, settings_rev: 16 };
+      await env.HR.put("settings", JSON.stringify(s));
+    } catch (e) { console.error("rev 16 update failed", e); }
+  }
   return { ...DEFAULT_SETTINGS, ...s };
 }
 
