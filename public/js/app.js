@@ -3,7 +3,7 @@ import { t, f, getLang, setLang } from "./i18n.js";
 import { renderDoc, sigPad, GRADES, DECISIONS, STATUS as APR_STATUS } from "./appraisal-doc.js";
 import { CRITERIA_SETS, defaultSetFor, ACCOR_GROUPS } from "./appraisal-criteria.js";
 import {
-  DOC_TYPES, DEFAULT_SETTINGS, docStatus, buildAlerts, ratio, groupRatio, isSaudi, saudisNeeded, ruleCoverage, leavingReason, renewalReady, docApplies, profileOnly,
+  DOC_TYPES, DEFAULT_SETTINGS, docStatus, buildAlerts, ratio, groupRatio, isSaudi, saudisNeeded, ruleCoverage, leavingReason, renewalReady, docApplies, profileOnly, laborTracks,
 } from "./logic.js";
 
 // ================= helpers =================
@@ -65,7 +65,11 @@ async function reload() {
   EMP = new Map(D.employees.map((e) => [e.id, e]));
   // Saudis: passport / iqama / work permit are not needed — keep them out of every screen.
   D.documents = D.documents.filter((d) => docApplies(EMP.get(d.employee_id), d.doc_type));
+  // Contractor labor: only Ajeer in lists, alerts and counts — their iqama and other papers show in the worker's file only.
+  D.profileDocs.push(...D.documents.filter((d) => !laborTracks(EMP.get(d.employee_id), d.doc_type)));
+  D.documents = D.documents.filter((d) => laborTracks(EMP.get(d.employee_id), d.doc_type));
 }
+const docById = (id) => [...D.documents, ...(D.profileDocs || [])].find((x) => x.id === id);
 
 // Employees transferred from the hotel's sponsorship to an outside company (handled like contractor labor).
 const isMoved = (e) => /^(منقولين|طرف ثالث)/.test(String(e?.company || ""));
@@ -933,14 +937,14 @@ const ST_ORDER = { expired: 0, near: 1, none: 2, pending: 3, ok: 4 };
 
 // "In progress": a request was made for a document that has no date yet (e.g. a health certificate being issued).
 async function togglePending(id) {
-  const d = D.documents.find((x) => x.id === id);
+  const d = docById(id);
   const det = { ...(d.details || {}) };
   if (det.pending) delete det.pending; else det.pending = true;
   try { await api("/api/rows?table=documents", { method: "PUT", body: { id, details: det } }); toast(t("saved")); await refresh(); } catch (e) { toast(e.message, true); }
 }
 
 async function toggleLeaving(id) {
-  const d = D.documents.find((x) => x.id === id);
+  const d = docById(id);
   const det = { ...(d.details || {}) };
   if (det.no_renew) { delete det.no_renew; delete det.no_renew_reason; }
   else {
@@ -975,7 +979,7 @@ async function renewContractsNow() {
 }
 
 function renewDoc(id) {
-  const d = D.documents.find((x) => x.id === id);
+  const d = docById(id);
   const m = modal(`<header><h3>${esc(t("doc.renew"))} — ${esc(docLabel(d.doc_type))}</h3><button class="x" data-close>×</button></header>
     <div class="body"><p>${esc(empName(EMP.get(d.employee_id)))}</p><div class="form-grid">
       <div><label class="fl">${esc(t("doc.issue"))}</label><input class="input" type="date" id="rIssue" value="${new Date().toISOString().slice(0, 10)}"></div>
@@ -2069,7 +2073,7 @@ function qualityReport() {
     ["q.nonat", active.filter((e) => !e.nationality), () => ""],
     ["q.nomob", active.filter((e) => !/^0?5\d{8}$/.test(String(e.mobile || "").replace(/\D/g, "").replace(/^966/, ""))), (e) => e.mobile || "—"],
     ["q.nocontract", active.filter((e) => e.kind === "staff" && !isMoved(e) && !docsOf(e).some((d) => d.doc_type === "contract")), () => ""],
-    ["q.noiqama", active.filter((e) => !isSaudi(e.nationality) && !/^1/.test(String(e.id_no || "")) && !docsOf(e).some((d) => d.doc_type === "iqama")), () => ""],
+    ["q.noiqama", active.filter((e) => groupOf(e) === "staff" && !isSaudi(e.nationality) && !/^1/.test(String(e.id_no || "")) && !docsOf(e).some((d) => d.doc_type === "iqama")), () => ""],
     ["q.nodate", active.filter((e) => docsOf(e).some((d) => docStatus(d, st).status === "none")), (e) => docsOf(e).filter((d) => docStatus(d, st).status === "none").map((d) => docLabel(d.doc_type)).join(L() === "en" ? ", " : "، ")],
     ["q.expired", active.filter((e) => docsOf(e).some((d) => docStatus(d, st).status === "expired")), (e) => docsOf(e).filter((d) => docStatus(d, st).status === "expired").map((d) => `${docLabel(d.doc_type)} ${fmtDate(d.expiry_date)}`).join(L() === "en" ? ", " : "، ")],
   ];
@@ -2156,8 +2160,11 @@ function buildReport(k) {
     const stOf = (e, type) => { const d = D.documents.find((x) => x.employee_id === e.id && x.doc_type === type); return d ? docStatus(d, st) : { status: "none", expiry: null }; };
     return groupRatio(labor, "company").map((g) => {
       const list = labor.filter((e) => ((e.company && String(e.company).trim()) || "—") === g.key);
-      return `<h3 class="rsec">${esc(g.key)} (${list.length})</h3>` + reportTable([f("name"), f("id_no"), f("job_title"), t("set.iqama"), DOC_TYPES.ajeer[L()]],
-        list.map((e) => { const i = stOf(e, "iqama"), a = stOf(e, "ajeer"); return [esc(empName(e)), n(e.id_no || ""), esc(e.job_title || ""), `${n(fmtDate(i.expiry) || "")} ${stPill(i.status)}`, `${n(fmtDate(a.expiry) || "")} ${stPill(a.status)}`]; }));
+      // Ajeer only (the iqama is the company's business); the nearest Ajeer expiry first.
+      const aj = (e) => stOf(e, "ajeer");
+      list.sort((x, y) => String(aj(x).expiry || "9999").localeCompare(String(aj(y).expiry || "9999")));
+      return `<h3 class="rsec">${esc(g.key)} (${list.length})</h3>` + reportTable([f("name"), f("id_no"), f("job_title"), DOC_TYPES.ajeer[L()], t("doc.days")],
+        list.map((e) => { const a = aj(e); return [esc(empName(e)), n(e.id_no || ""), esc(e.job_title || ""), `${n(fmtDate(a.expiry) || "")} ${stPill(a.status)}`, a.days == null ? "" : `<span class="num ${a.days < 0 ? "d-exp" : a.status === "near" ? "d-near" : ""}">${a.days}</span>`]; }));
     }).join("");
   }
   return "";
