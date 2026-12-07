@@ -29,7 +29,7 @@ const canEdit = () => ME && (ME.role === "editor" || ME.role === "admin" || ME.r
 const isAdmin = () => ME && ME.role === "admin";
 // Read-only account limited to contractor labour: only these pages (the server sends labour data only).
 const laborOnly = () => ME && (ME.role === "labor_viewer" || ME.role === "labor_editor");
-const LABOR_PAGES = ["labor", "housing", "documents", "insurance", "dependents", "leaves"];
+const LABOR_PAGES = ["labor", "housing", "documents", "insurance", "dependents"];
 const settings = () => ({ ...DEFAULT_SETTINGS, ...(D?.settings || {}) });
 
 async function api(path, opts = {}) {
@@ -104,7 +104,6 @@ const I = {
   import: "M5 20h14v-2H5zM19 9h-4V3H9v6H5l7 7z",
   settings: "M19.4 13a7.5 7.5 0 0 0 0-2l2.1-1.6-2-3.5-2.5 1a7.6 7.6 0 0 0-1.7-1L15 3h-4l-.4 2.7a7.6 7.6 0 0 0-1.7 1l-2.5-1-2 3.5L6.6 11a7.5 7.5 0 0 0 0 2l-2.1 1.6 2 3.5 2.5-1a7.6 7.6 0 0 0 1.7 1L11 21h4l.4-2.7a7.6 7.6 0 0 0 1.7-1l2.5 1 2-3.5zM13 15.5a3.5 3.5 0 1 1 0-7 3.5 3.5 0 0 1 0 7z",
   users: "M12 12a5 5 0 1 0-5-5 5 5 0 0 0 5 5zm0 2c-3.3 0-10 1.7-10 5v3h20v-3c0-3.3-6.7-5-10-5z",
-  leaves: "M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V9h14zM7 11h5v5H7z",
   movements: "M16 17.01V10h-2v7.01h-3L15 21l4-3.99zM9 3 5 6.99h3V14h2V6.99h3z",
   appraisals: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zm-1 7V3.5L18.5 9zM7 18l2.5-3 1.8 2.2L14 14l3 4z",
   reports: "M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zM9 17H7v-7h2zm4 0h-2V7h2zm4 0h-2v-4h2z",
@@ -115,7 +114,7 @@ const icon = (k) => `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="t
 
 const NAV = [
   ["nav.main", ["dashboard", "reports", "assistant"]],
-  ["nav.people", ["employees", "labor", "housing", "leaves", "movements", "appraisals", "dependents"]],
+  ["nav.people", ["employees", "labor", "housing", "movements", "appraisals", "dependents"]],
   ["nav.compliance", ["documents", "insurance", "platforms", "tasks"]],
   ["nav.growth", ["saudization", "recruitment"]],
   ["nav.tools", ["import", "trash"]],
@@ -131,7 +130,6 @@ function renderNav() {
     documents: alerts.length,
     tasks: D.tasks.filter((x) => x.status === "open").length,
     recruitment: D.applicants.filter((a) => !["hired", "rejected"].includes(a.stage)).length,
-    leaves: D.leaves.filter((l) => l.status === "pending").length,
     appraisals: (D.appraisals || []).filter((a) => a.purpose !== "performance" && a.status !== "completed").length,
   };
   let h = "";
@@ -142,7 +140,7 @@ function renderNav() {
     h += `<div class="nav-group">${esc(t(g))}</div>`;
     for (const k of shown) {
       const c = counts[k];
-      const badge = c ? `<span class="badge ${k === "documents" || k === "tasks" || k === "leaves" ? "alert" : ""}">${c}</span>` : "";
+      const badge = c ? `<span class="badge ${k === "documents" || k === "tasks" ? "alert" : ""}">${c}</span>` : "";
       h += `<a href="#${k}" data-k="${k}">${icon(k)}<span>${esc(t("p." + k))}</span>${badge}</a>`;
     }
   }
@@ -257,7 +255,7 @@ function dataTable(root, cfg) {
   const draw = () => {
     const rows = filtered();
     $("tbody", root).innerHTML = rows.length
-      ? rows.map((r) => `<tr class="${cfg.onRow ? "click" : ""}" data-id="${esc(r.id)}">${cfg.cols.map((c) => `<td class="${c.num ? "num" : ""} ${c.wrap ? "wrap" : ""}">${c.render ? c.render(r) : esc(fmtDate(getv(c, r)))}</td>`).join("")}</tr>`).join("")
+      ? rows.map((r) => `<tr class="${cfg.onRow ? "click" : ""} ${cfg.rowClass ? cfg.rowClass(r) : ""}" data-id="${esc(r.id)}">${cfg.cols.map((c) => `<td class="${c.num ? "num" : ""} ${c.wrap ? "wrap" : ""}">${c.render ? c.render(r) : esc(fmtDate(getv(c, r)))}</td>`).join("")}</tr>`).join("")
       : `<tr><td colspan="${cfg.cols.length}" class="empty">${esc(t("none"))}</td></tr>`;
     $(".count", root).textContent = `${rows.length} ${t("of")} ${cfg.rows.length}`;
     $$(".chip", root).forEach((c) => c.classList.toggle("on", c.dataset.v === st.chip));
@@ -306,9 +304,7 @@ const OPTS = {
   taskstatus: () => [["open", t("task.open")], ["done", t("task.done")]],
   category: () => ["general", "renewal", "insurance", "missing_date", "platform"].map((s) => [s, t("cat." + s)]),
   saudi_only: () => [["false", t("no")], ["true", t("yes")]],
-  leave_type: () => ["annual", "sick", "emergency", "unpaid", "hajj", "maternity", "other"].map((k) => [k, t("lv." + k)]),
   yesno: () => [["false", t("no")], ["true", t("yes")]],
-  leave_status: () => ["pending", "approved", "rejected"].map((k) => [k, t("ls." + k)]),
   move_type: () => ["promotion", "transfer", "salary", "title", "contract", "warning", "termination", "resignation", "other"].map((k) => [k, t("mv." + k)]),
 };
 
@@ -329,7 +325,6 @@ const FORMS = {
   tasks: [["", ["title*", "category:category", "status:taskstatus", "person", "id_no", "due_date:date", "details:textarea"]]],
   jobs: [["", ["title*", "department", "openings:number", "saudi_only:saudi_only", "status:jobstatus", "salary_range", "description:textarea"]]],
   applicants: [["", ["name*", "job_id:job_id", "stage:stage", "nationality", "id_no", "mobile", "email", "rating:number", "source", "expected_salary:number", "notes:textarea", "cv_text:textarea"]]],
-  leaves: [["", ["employee_id*:employee_id", "leave_type:leave_type", "start_date*:date", "end_date*:date", "outside_ksa:yesno", "status:leave_status", "notes:textarea"]]],
   movements: [["", ["employee_id*:employee_id", "move_type*:move_type", "move_date*:date", "from_value", "to_value", "notes:textarea"]]],
   saud_rules: [["", ["name*", "required_pct:number", "source", "effective_date:date", "occupations:textarea", "notes:textarea"]]],
 };
@@ -563,8 +558,6 @@ function printProfile(id) {
     [t("details"), info],
     [t("p.documents"), tbl([t("doc.type"), t("doc.number"), t("doc.issue"), t("doc.expiry"), t("doc.days"), t("doc.status")],
       docs.map(({ d, s }) => [esc(docLabel(d.doc_type)), `<span class="num">${esc(d.number || "")}</span>`, `<span class="num">${esc(fmtDate(d.issue_date))}</span>`, `<span class="num">${esc(fmtDate(s.expiry || d.expiry_date))}</span>`, `<span class="num">${s.days ?? ""}</span>`, profileOnly(d.doc_type) ? esc(docLabel(d.doc_type)) : docPill(d, s.status)]))],
-    [t("p.leaves"), tbl([f("leave_type"), f("start_date"), f("end_date"), f("days"), f("status")],
-      D.leaves.filter((l) => l.employee_id === id).map((l) => [esc(t("lv." + l.leave_type)) + (l.outside_ksa ? " ✈️" : ""), esc(fmtDate(l.start_date)), esc(fmtDate(l.end_date)), fmtNum(l.days), esc(t("ls." + l.status))]))],
     [t("p.movements"), tbl([f("move_date"), f("move_type"), f("from_value"), f("to_value"), f("notes")],
       D.movements.filter((x) => x.employee_id === id).map((x) => [esc(fmtDate(x.move_date)), esc(t("mv." + x.move_type)), esc(fmtDate(x.from_value) || ""), esc(fmtDate(x.to_value) || ""), esc(x.notes || "")]))],
     [t("p.appraisals"), tbl([t("apr.period"), t("apr.score"), t("apr.decision"), f("status")],
@@ -805,12 +798,10 @@ function openProfile(id, tab) {
   const deps = D.dependents.filter((d) => d.employee_id === id);
   const ins = D.insurance.filter((x) => x.employee_id === id);
   const p = e.platform || {};
-  const lvs = D.leaves.filter((l) => l.employee_id === id);
   const mvs = D.movements.filter((x) => x.employee_id === id);
   const fls = D.attachments.filter((x) => x.employee_id === id);
-  const bal = leaveBalance(e);
   const aprs = (D.appraisals || []).filter((a) => a.employee_id === id);
-  const counts = { apr: aprs.length, docs: docs.length, files: fls.length, leaves: lvs.length, moves: mvs.length, deps: deps.length, ins: ins.length };
+  const counts = { apr: aprs.length, docs: docs.length, files: fls.length, moves: mvs.length, deps: deps.length, ins: ins.length };
   const skip = new Set(["id", "kind", "platform", "created_at", "updated_at"]);
   const kv = Object.entries(e)
     .filter(([k, v]) => !skip.has(k) && v !== null && v !== "")
@@ -821,18 +812,12 @@ function openProfile(id, tab) {
       <div style="display:flex;gap:6px">${canEdit() ? `<button class="btn sm" id="pEdit">${esc(t("edit"))}</button>` : ""}<button class="btn ghost sm" id="pPrint">${esc(t("print"))}</button><button class="x" data-close>×</button></div></header>
     <div class="body">
       <div class="print-head"><img src="/logo-navy.png" alt=""><div class="t"><b>${esc(empName(e))}</b>${esc(settings()[L() === "en" ? "hotel_name_en" : "hotel_name_ar"])} • ${esc(fmtDate(new Date().toISOString()))}</div></div>
-      <div class="tabs no-print">${["info", "docs", "leaves", "moves", "apr", "deps", "ins", "plat"].map((k, i) => `<button data-tab="${k}" class="${i ? "" : "on"}">${esc({ info: t("details"), docs: t("p.documents"), files: t("files"), leaves: t("p.leaves"), moves: t("p.movements"), apr: t("p.appraisals"), deps: t("p.dependents"), ins: t("p.insurance"), plat: t("p.platforms") }[k])}${counts[k] ? ` (${counts[k]})` : ""}</button>`).join("")}</div>
+      <div class="tabs no-print">${["info", "docs", "moves", "apr", "deps", "ins", "plat"].map((k, i) => `<button data-tab="${k}" class="${i ? "" : "on"}">${esc({ info: t("details"), docs: t("p.documents"), files: t("files"), moves: t("p.movements"), apr: t("p.appraisals"), deps: t("p.dependents"), ins: t("p.insurance"), plat: t("p.platforms") }[k])}${counts[k] ? ` (${counts[k]})` : ""}</button>`).join("")}</div>
       <div data-pane="info"><div class="kv">${kv}</div></div>
       <div data-pane="docs" class="hidden">
         ${canEdit() ? `<button class="btn sm no-print" id="pAddDoc" style="margin-bottom:10px">+ ${esc(t("doc.add"))}</button>` : ""}
         <div class="tbl compact"><table><thead><tr><th>${esc(t("doc.type"))}</th><th>${esc(t("doc.number"))}</th><th>${esc(t("doc.issue"))}</th><th>${esc(t("doc.expiry"))}</th><th class="num">${esc(t("doc.days"))}</th><th>${esc(t("doc.status"))}</th></tr></thead>
         <tbody>${docs.map((d) => `<tr class="click" data-doc="${d.id}"><td>${esc(docLabel(d.doc_type))}</td><td class="num">${esc(d.number || "")}</td><td class="num">${esc(fmtDate(d.issue_date))}</td><td class="num">${esc(fmtDate(d.s.expiry || d.expiry_date))}</td><td class="num">${profileOnly(d.doc_type) ? "" : daysCell(d.s.days)}</td><td>${profileOnly(d.doc_type) ? `<span class="pill s-expired">✈️ ${esc(docLabel(d.doc_type))}</span>` : docPill(d, d.s.status)}</td></tr>`).join("") || `<tr><td colspan="6" class="empty">${esc(t("none"))}</td></tr>`}</tbody></table></div>
-      </div>
-      <div data-pane="leaves" class="hidden">
-        <div class="kv" style="margin-bottom:12px"><div><span>${esc(t("lv.entitled"))}</span><b>${bal.entitled}</b></div><div><span>${esc(t("lv.used"))}</span><b>${bal.used}</b></div><div><span>${esc(t("lv.remaining"))}</span><b class="${bal.remaining < 0 ? "d-exp" : ""}">${bal.remaining}</b></div></div>
-        ${canEdit() ? `<button class="btn sm no-print" id="pAddLv" style="margin-bottom:10px">+ ${esc(t("lv.add"))}</button>` : ""}
-        <div class="tbl compact"><table><thead><tr><th>${esc(f("leave_type"))}</th><th>${esc(f("start_date"))}</th><th>${esc(f("end_date"))}</th><th class="num">${esc(f("days"))}</th><th>${esc(f("status"))}</th></tr></thead>
-        <tbody>${lvs.map((l) => `<tr class="click" data-lv="${l.id}"><td>${esc(t("lv." + l.leave_type))}</td><td class="num">${esc(fmtDate(l.start_date))}</td><td class="num">${esc(fmtDate(l.end_date))}</td><td class="num">${fmtNum(l.days)}</td><td>${lvPill(l.status)}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">${esc(t("none"))}</td></tr>`}</tbody></table></div>
       </div>
       <div data-pane="moves" class="hidden">
         ${canEdit() ? `<button class="btn sm no-print" id="pAddMv" style="margin-bottom:10px">+ ${esc(t("mv.add"))}</button>` : ""}
@@ -867,22 +852,9 @@ function openProfile(id, tab) {
   $("#pAddDep", m.root)?.addEventListener("click", () => { m.close(); openForm("dependents", null, { preset: { employee_id: String(id) } }); });
   $$("[data-doc]", m.root).forEach((tr) => tr.addEventListener("click", () => { m.close(); openForm("documents", [...D.documents, ...(D.profileDocs || [])].find((d) => d.id === +tr.dataset.doc)); }));
   $$("[data-dep]", m.root).forEach((tr) => tr.addEventListener("click", () => { m.close(); openForm("dependents", D.dependents.find((d) => d.id === +tr.dataset.dep)); }));
-  $("#pAddLv", m.root)?.addEventListener("click", () => { m.close(); openForm("leaves", null, { preset: { employee_id: String(id), leave_type: "annual", status: "pending" }, title: t("lv.add") }); });
   $("#pAddMv", m.root)?.addEventListener("click", () => { m.close(); openForm("movements", null, { preset: { employee_id: String(id), move_date: new Date().toISOString().slice(0, 10) }, title: t("mv.add") }); });
-  $$("[data-lv]", m.root).forEach((tr) => tr.addEventListener("click", () => { m.close(); openForm("leaves", D.leaves.find((x) => x.id === +tr.dataset.lv)); }));
   $$("[data-mv]", m.root).forEach((tr) => tr.addEventListener("click", () => { m.close(); openForm("movements", D.movements.find((x) => x.id === +tr.dataset.mv)); }));
   if (tab) $(`[data-tab="${tab}"]`, m.root)?.click();
-}
-
-// ================= leaves helpers =================
-const lvPill = (s) => `<span class="pill ${s === "approved" ? "s-ok" : s === "rejected" ? "s-none" : "s-near"}">${esc(t("ls." + s))}</span>`;
-function leaveBalance(e) {
-  const year = String(new Date().getFullYear());
-  const used = D.leaves
-    .filter((l) => l.employee_id === e.id && l.leave_type === "annual" && l.status === "approved" && String(l.start_date).startsWith(year))
-    .reduce((a, l) => a + (Number(l.days) || 0), 0);
-  const entitled = Number(e.leave_days) || 0;
-  return { entitled, used, remaining: entitled - used };
 }
 
 function markCell(v) {
@@ -1282,7 +1254,7 @@ function auditTarget(r) {
     case "employees": return emp(id) || r.details?.name_ar || "";
     case "documents": { const d = [...D.documents, ...(D.profileDocs || [])].find((x) => x.id === id); return d ? `${docLabel(d.doc_type)} — ${emp(d.employee_id)}` : r.details?.doc_type ? docLabel(r.details.doc_type) : ""; }
     case "tasks": { const x = D.tasks.find((y) => y.id === id); return x ? `${x.title} — ${x.person || ""}` : ""; }
-    case "leaves": { const x = D.leaves.find((y) => y.id === id); return x ? emp(x.employee_id) : ""; }
+    case "leaves": { const x = (D.leaves || []).find((y) => y.id === id); return x ? emp(x.employee_id) : ""; }
     case "appraisals": { const x = (D.appraisals || []).find((y) => y.id === id); return x ? emp(x.employee_id) : ""; }
     case "movements": { const x = D.movements.find((y) => y.id === id); return x ? emp(x.employee_id) : ""; }
     default: return r.details?.summary || r.details?.label || "";
@@ -1309,7 +1281,7 @@ async function activityPage() {
 }
 
 const tasksList = () => listPage("tasks", "tasks", [
-  { k: "status", label: f("status"), get: (x) => t("task." + x.status), render: (x) => `<span class="pill ${x.status === "done" ? "s-ok" : "s-near"}">${esc(t("task." + x.status))}</span>` },
+  { k: "status", label: f("status"), get: (x) => t("task." + x.status), render: (x) => `<span class="pill ${x.status === "done" ? "s-ok" : "s-near"}">${x.status === "done" ? "✓ " : ""}${esc(t("task." + x.status))}</span>` },
   { k: "category", label: f("category"), get: (x) => t("cat." + x.category) },
   { k: "title", label: f("title"), render: (x) => `<b>${esc(x.title)}</b>` },
   { k: "person", label: f("person") },
@@ -1320,6 +1292,8 @@ const tasksList = () => listPage("tasks", "tasks", [
 ], {
   preset: { status: "open", category: "general" },
   table: {
+    // finished follow-ups: the whole row green, open ones first
+    rowClass: (x) => (x.status === "done" ? "row-done" : ""),
     chipGet: (x) => t("task." + x.status),
     filters: [{ k: "category", label: f("category"), get: (x) => t("cat." + x.category) }],
     afterDraw: (root) => $$("[data-done]", root).forEach((b) => b.addEventListener("click", async () => {
@@ -1361,7 +1335,7 @@ async function platformOk(id) {
 
 // ================= ASSISTANT =================
 const chatLog = [];
-const AI_QUICK = [["exec", "📊"], ["saud", "🇸🇦"], ["docs", "⏰"], ["contracts", "📝"], ["leaves", "✈️"], ["letter", "✉️"]];
+const AI_QUICK = [["exec", "📊"], ["saud", "🇸🇦"], ["docs", "⏰"], ["contracts", "📝"], ["letter", "✉️"]];
 const saveChat = () => { try { sessionStorage.setItem("hr_chat", JSON.stringify(chatLog.slice(-30))); } catch {} };
 PAGES.assistant = () => {
   if (!chatLog.length) { try { chatLog.push(...JSON.parse(sessionStorage.getItem("hr_chat") || "[]")); } catch {} }
@@ -1668,7 +1642,6 @@ function setupQuickAdd() {
       ${laborOnly() ? "" : `<button data-q="staff">👤 ${esc(t("p.employees"))}</button>`}
       <button data-q="labor">👷 ${esc(t("p.labor"))}</button>
       <button data-q="doc">📄 ${esc(t("doc.add"))}</button>
-      <button data-q="leave">🌴 ${esc(t("lv.add"))}</button>
       ${laborOnly() ? "" : `<button data-q="move">↕ ${esc(t("mv.add"))}</button>
       <button data-q="app">🧑‍💼 ${esc(t("r.app.add"))}</button>`}
     </div><button class="fab-btn" title="${esc(t("quick.add"))}">+</button>`;
@@ -1681,68 +1654,11 @@ function setupQuickAdd() {
     staff: () => openForm("employees", null, { form: "staff", preset: { kind: "staff", status: "active" }, title: `${t("add")} — ${t("p.employees")}` }),
     labor: () => openForm("employees", null, { form: "labor", preset: { kind: "labor", status: "active" }, title: `${t("add")} — ${t("p.labor")}` }),
     doc: () => openForm("documents", null, { title: t("doc.add") }),
-    leave: () => openForm("leaves", null, { preset: { leave_type: "annual", status: "pending" }, title: t("lv.add") }),
     move: () => openForm("movements", null, { preset: { move_date: today }, title: t("mv.add") }),
     app: () => openForm("applicants", null, { preset: { stage: "new" }, title: t("r.app.add") }),
   };
   $$("[data-q]", wrap).forEach((b) => b.addEventListener("click", () => { menu.classList.add("hidden"); go[b.dataset.q](); }));
 }
-
-// ================= LEAVES =================
-PAGES.leaves = () => {
-  const today = new Date().toISOString().slice(0, 10);
-  const year = String(new Date().getFullYear());
-  const tab = tableState.lvTab || "list";
-  const onToday = D.leaves.filter((l) => l.status === "approved" && l.start_date <= today && l.end_date >= today);
-  const pending = D.leaves.filter((l) => l.status === "pending");
-  const daysYear = D.leaves.filter((l) => l.status === "approved" && String(l.start_date).startsWith(year)).reduce((a, l) => a + (Number(l.days) || 0), 0);
-  $("#view").innerHTML = `${head(t("p.leaves"), "", `${canEdit() ? `<button class="btn" id="addLv">+ ${esc(t("lv.add"))}</button>` : ""}<button class="btn ghost" data-act="print">${esc(t("print"))}</button>`)}
-    <div class="grid kpis">
-      <div class="card kpi blue"><div class="l">${esc(t("lv.ontoday"))}</div><div class="v num">${onToday.length}</div><div class="h">${esc(onToday.map((l) => empName(EMP.get(l.employee_id))).slice(0, 3).join("، "))}</div></div>
-      <div class="card kpi orange"><div class="l">${esc(t("lv.pendingk"))}</div><div class="v num">${pending.length}</div></div>
-      <div class="card kpi green"><div class="l">${esc(t("lv.daysyear"))}</div><div class="v num">${fmtNum(daysYear)}</div></div>
-    </div>
-    <div class="tabs no-print"><button data-t="list" class="${tab === "list" ? "on" : ""}">${esc(t("lv.list"))}</button><button data-t="bal" class="${tab === "bal" ? "on" : ""}">${esc(t("lv.balance"))}</button></div>
-    <div class="card" id="tb"></div>`;
-  $("#addLv")?.addEventListener("click", () => openForm("leaves", null, { preset: { leave_type: "annual", status: "pending" }, title: t("lv.add") }));
-  $$("[data-t]").forEach((b) => b.addEventListener("click", () => { tableState.lvTab = b.dataset.t; route(); }));
-  if (tab === "list") {
-    dataTable($("#tb"), {
-      id: "leaves", rows: D.leaves.filter((l) => EMP.has(l.employee_id)), exportName: t("p.leaves"),
-      cols: [
-        { k: "emp", label: f("employee_id"), get: (l) => empName(EMP.get(l.employee_id)), render: (l) => `<b>${esc(empName(EMP.get(l.employee_id)))}</b><br><small class="muted">${esc(EMP.get(l.employee_id)?.department || "")}</small>` },
-        { k: "type", label: f("leave_type"), get: (l) => t("lv." + l.leave_type) + (l.outside_ksa ? " ✈️" : ""), render: (l) => esc(t("lv." + l.leave_type)) + (l.outside_ksa ? " ✈️" : "") },
-        { k: "start_date", label: f("start_date"), num: true },
-        { k: "end_date", label: f("end_date"), num: true },
-        { k: "days", label: f("days"), num: true, render: (l) => fmtNum(l.days) },
-        { k: "status", label: f("status"), get: (l) => t("ls." + l.status), render: (l) => lvPill(l.status) },
-        { k: "act", label: "", noExport: true, get: () => "", render: (l) => canEdit() && l.status === "pending" ? `<span class="row-acts"><button class="btn success sm" data-ap="${l.id}">✓ ${esc(t("approve"))}</button><button class="btn ghost sm" data-rj="${l.id}">✕ ${esc(t("reject"))}</button></span>` : "" },
-      ],
-      chipGet: (l) => t("ls." + l.status),
-      filters: [{ k: "type", label: f("leave_type"), get: (l) => t("lv." + l.leave_type) }],
-      onRow: (l) => openForm("leaves", D.leaves.find((x) => x.id === l.id)),
-      afterDraw: (root) => {
-        const set = (id, status) => api("/api/rows?table=leaves", { method: "PUT", body: { id, status } }).then((o) => { o.warning ? toast("✈️ " + o.warning, "warn", 9000) : toast(t("saved")); return refresh(); });
-        $$("[data-ap]", root).forEach((b) => b.addEventListener("click", () => set(+b.dataset.ap, "approved")));
-        $$("[data-rj]", root).forEach((b) => b.addEventListener("click", () => set(+b.dataset.rj, "rejected")));
-      },
-    });
-  } else {
-    const rows = D.employees.filter((e) => e.kind === "staff" && e.status !== "left").map((e) => ({ ...e, bal: leaveBalance(e) }));
-    dataTable($("#tb"), {
-      id: "lvbal", rows, exportName: t("lv.balance"),
-      cols: [
-        { k: "name", label: f("name"), get: (e) => empName(e), render: (e) => `<b>${esc(empName(e))}</b>` },
-        { k: "department", label: f("department") },
-        { k: "ent", label: t("lv.entitled"), num: true, get: (e) => e.bal.entitled },
-        { k: "used", label: t("lv.used"), num: true, get: (e) => e.bal.used },
-        { k: "rem", label: t("lv.remaining"), num: true, get: (e) => e.bal.remaining, render: (e) => `<span class="${e.bal.remaining < 0 ? "d-exp" : ""}">${e.bal.remaining}</span>` },
-      ],
-      filters: [{ k: "department", label: t("filter.dept"), get: (e) => e.department }],
-      onRow: (e) => openProfile(e.id, "leaves"),
-    });
-  }
-};
 
 // ================= MOVEMENTS =================
 PAGES.movements = () => {
@@ -2053,8 +1969,8 @@ PAGES.appraisals = () => {
 };
 
 // ================= REPORTS =================
-const REPORTS = ["quality", "leavers", "saud", "docs", "staff", "payroll", "leaves", "labor"];
-const REP_ICON = { quality: "🩺", leavers: "🚪", saud: "📊", docs: "⏰", staff: "👥", payroll: "💰", leaves: "🌴", labor: "👷" };
+const REPORTS = ["quality", "leavers", "saud", "docs", "staff", "payroll", "labor"];
+const REP_ICON = { quality: "🩺", leavers: "🚪", saud: "📊", docs: "⏰", staff: "👥", payroll: "💰", labor: "👷" };
 
 // Data quality: everything that still needs a person to complete or correct, grouped by problem.
 function qualityReport() {
@@ -2135,14 +2051,6 @@ function buildReport(k) {
     return reportTable([f("emp_no"), f("name"), f("department"), f("basic_salary"), f("housing"), f("transport"), f("total_salary"), f("bank"), f("iban")],
       staff.map((e) => [n(e.emp_no || ""), esc(empName(e)), esc(e.department || ""), n(fmtNum(e.basic_salary)), n(fmtNum(e.housing) || e.housing || ""), n(fmtNum(e.transport) || e.transport || ""), n(fmtNum(e.total_salary)), esc(e.bank || ""), n(e.iban || "")]),
       [esc(t("rep.total")), "", "", n(fmtNum(sum("basic_salary"))), "", "", n(fmtNum(sum("total_salary"))), "", ""]);
-  }
-  if (k === "leaves") {
-    const year = String(new Date().getFullYear());
-    const bal = reportTable([f("name"), f("department"), t("lv.entitled"), t("lv.used"), t("lv.remaining")],
-      staff.map((e) => { const b = leaveBalance(e); return [esc(empName(e)), esc(e.department || ""), n(b.entitled), n(b.used), `<span class="num ${b.remaining < 0 ? "d-exp" : ""}">${b.remaining}</span>`]; }));
-    const lv = D.leaves.filter((l) => l.status === "approved" && String(l.start_date).startsWith(year) && EMP.has(l.employee_id));
-    return `<h3 class="rsec">${esc(t("lv.balance"))}</h3>${bal}<h3 class="rsec">${esc(t("lv.list"))} (${lv.length})</h3>` + reportTable([f("name"), f("leave_type"), f("start_date"), f("end_date"), f("days")],
-      lv.map((l) => [esc(empName(EMP.get(l.employee_id))), esc(t("lv." + l.leave_type)), n(fmtDate(l.start_date)), n(fmtDate(l.end_date)), n(fmtNum(l.days))]));
   }
   if (k === "leavers") {
     const list = D.documents.filter((d) => d.doc_type === "contract" && EMP.get(d.employee_id)?.status !== "left")
