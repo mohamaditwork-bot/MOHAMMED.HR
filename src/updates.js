@@ -197,6 +197,10 @@ const nameScore = (k, ek) => {
   return { s: first ? parts.reduce((a, b) => a + b, 0) / k.length : 0, strong: parts.some((x) => x >= 0.8) };
 };
 const mob9 = (v) => { const d = String(v || "").replace(/\D/g, "").slice(-9); return /^5\d{8}$/.test(d) ? d : null; };
+// Drivers living in the hotel's housing are outside the system — nothing to link.
+const isDriver = (...v) => /driver|سائق/i.test(v.filter(Boolean).join(" "));
+const platformOf = (e) => (typeof e?.platform === "string" ? JSON.parse(e.platform || "{}") : e?.platform) || {};
+const housingNames = (e) => { const a = platformOf(e).housing_names; return Array.isArray(a) ? a : []; };
 H.housing = async (db, wb) => {
   const rows = sheetRows(wb.Sheets[wb.SheetNames[0]]);
   const hi = rows.findIndex((r) => r.some((c) => /^room\s*no$/i.test(String(c || "").trim())));
@@ -215,9 +219,12 @@ H.housing = async (db, wb) => {
     const note = /gaming\s*room/i.test(name) ? "Gaming Room" : null; // a room used for something else, not beds
     list.push({ room, type, name: note ? null : name, dept: txt(r[cDept]), pos: txt(r[cPos]), mobile: mob9(r[cMob]), nat: txt(r[cNat]), empty, note });
   }
-  const emps = await db.query("SELECT id, kind, company, name_ar, name_en, mobile, room FROM employees WHERE status <> 'left'");
+  const emps = await db.query("SELECT id, kind, company, name_ar, name_en, mobile, room, platform FROM employees WHERE status <> 'left'");
   const byMob = new Map();
   for (const e of emps) { const m = mob9(e.mobile); if (m) byMob.set(m, e); }
+  // Names linked by hand (corrections «سكن»: TARIQ = Tarek …) come first; a name given to two people links neither.
+  const byAlias = new Map();
+  for (const e of emps) for (const a of housingNames(e)) byAlias.set(a, byAlias.has(a) ? null : e);
   // Best record for a written name: must cover the name well, have one strong token, and clearly beat the next one.
   // The «department» column of the casual rooms holds the company — it breaks ties between same-name people.
   const nameHit = (name, dept, taken) => {
@@ -247,7 +254,8 @@ H.housing = async (db, wb) => {
         const k = roomKey(h.name);
         const mk = roomKey(m?.name_en).concat(roomKey(m?.name_ar));
         const agrees = m && (!k.length || k.some((w) => mk.some((x) => w === x || (Math.min(w.length, x.length) >= 3 && (w.startsWith(x) || x.startsWith(w))) || 1 - lev(w, x) / Math.max(w.length, x.length) >= 0.65)));
-        e = m && !seen.has(m.id) && agrees ? m : nameHit(h.name, h.dept, seen);
+        const a = byAlias.get(k.join(" "));
+        e = a && !seen.has(a.id) ? a : m && !seen.has(m.id) && agrees ? m : nameHit(h.name, h.dept, seen);
       }
       if (e) {
         seen.set(e.id, h); matched++;
@@ -255,7 +263,8 @@ H.housing = async (db, wb) => {
           await db.query("UPDATE employees SET mobile = $1, updated_at = now() WHERE id = $2", ["0" + h.mobile, e.id]);
           filled++; out.push(`📱 ${e.name_ar || e.name_en}: الجوال ← 0${h.mobile}`);
         } else if (h.mobile && mob9(e.mobile) !== h.mobile) out.push(`ℹ️ ${e.name_ar || e.name_en}: جوال السكن 0${h.mobile} يختلف عن النظام ${e.mobile} — ما تغيّر`);
-      } else if (!h.note) out.push(`❔ ${h.name} (غرفة ${h.room}${h.dept ? " — " + h.dept : ""}) ما لقيته في النظام`);
+      } else if (!h.note && isDriver(h.pos, h.dept)) out.push(`ℹ️ ${h.name} (غرفة ${h.room}) سائق — من خارج النظام`);
+      else if (!h.note) out.push(`❔ ${h.name} (غرفة ${h.room}${h.dept ? " — " + h.dept : ""}) ما لقيته في النظام`);
     }
     await db.query("INSERT INTO housing (room, room_type, name, department, position, mobile, nationality, employee_id, empty, note) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
       [h.room, h.type, h.empty ? null : h.name, h.dept, h.pos, h.mobile ? "0" + h.mobile : null, h.nat, e?.id ?? null, h.empty, h.note]);
@@ -823,6 +832,21 @@ H.fixes = async (db, wb) => {
       np.exempt_reason = { ...(np.exempt_reason || {}), [type]: why || "لا ينطبق" };
       await db.query("UPDATE employees SET platform = $1, updated_at = now() WHERE id = $2", [JSON.stringify(np), e.id]);
       out.push(`🚫 ${nm(e)}: ${field} — لا ينطبق${why ? ` (${why})` : ""}`);
+    } else if (act === "سكن") {
+      // The name this person is written under in the housing sheet (TARIQ = Tarek …): linked now and on every later upload.
+      const alias = txt(val), key = roomKey(alias).join(" ");
+      if (!key) { out.push(`❔ ${nm(e)}: اكتب اسمه كما هو في كشف السكن في «القيمة»`); continue; }
+      const np = platformOf((await db.query("SELECT platform FROM employees WHERE id = $1", [e.id]))[0]);
+      np.housing_names = [...new Set([...housingNames({ platform: np }), key])];
+      await db.query("UPDATE employees SET platform = $1, updated_at = now() WHERE id = $2", [JSON.stringify(np), e.id]);
+      const hs = (await db.query("SELECT id, room, room_type, name, employee_id FROM housing WHERE name IS NOT NULL")).filter((h) => roomKey(h.name).join(" ") === key);
+      const free = hs.filter((h) => !h.employee_id || h.employee_id === e.id);
+      if (free.length === 1) {
+        await db.query("UPDATE housing SET employee_id = NULL WHERE employee_id = $1 AND id <> $2", [e.id, free[0].id]);
+        await db.query("UPDATE housing SET employee_id = $1 WHERE id = $2", [e.id, free[0].id]);
+        await db.query("UPDATE employees SET room = $1, room_type = $2, updated_at = now() WHERE id = $3", [free[0].room, free[0].room_type, e.id]);
+        out.push(`🏠 ${nm(e)} ← غرفة ${free[0].room} («${alias}» في كشف السكن)`);
+      } else out.push(`🏠 ${nm(e)}: انحفظ اسمه في السكن «${alias}» — ${free.length > 1 ? "الاسم مكرر في الكشف، " : ""}ينربط مع رفع كشف السكن`);
     } else if (act === "منقول") {
       // Moved from the hotel's sponsorship to an outside company.
       const cur = (await db.query("SELECT company FROM employees WHERE id = $1", [e.id]))[0]?.company || "";
