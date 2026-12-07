@@ -1214,9 +1214,11 @@ PAGES.housing = () => {
   const kpi = (l, v, h = "") => `<div class="card kpi"><div class="l">${esc(l)}</div><div class="v num">${v}</div><div class="h">${esc(h)}</div></div>`;
   const q = (tableState.housingQ || "").trim().toLowerCase();
   const show = q ? list.filter((r) => String(r.room).includes(q) || r.rows.some((h) => [h.name, h.department, h.position, h.mobile].some((x) => String(x || "").toLowerCase().includes(q)))) : list;
+  // Drivers who live with us are outside the system: no record to link.
+  const driver = (h) => !h.employee_id && /driver|سائق/i.test(`${h.position || ""} ${h.department || ""}`);
   const person = (h) => {
     const e = h.employee_id && EMP.get(h.employee_id);
-    return `<li>${e ? `<a href="#" data-prof="${e.id}"><b>${esc(empName(e))}</b></a>` : `<b>${esc(h.name)}</b> <span class="pill s-near" title="${esc(t("hs.unlinked.t"))}">${esc(t("hs.unlinked"))}</span>`}
+    return `<li>${e ? `<a href="#" data-prof="${e.id}"><b>${esc(empName(e))}</b></a>` : `<b>${esc(h.name)}</b> ${driver(h) ? `<span class="pill" title="${esc(t("hs.driver.t"))}">🚗 ${esc(t("hs.driver"))}</span>` : `<span class="pill s-near" title="${esc(t("hs.unlinked.t"))}">${esc(t("hs.unlinked"))}</span>`}`}
       <small class="muted">${esc([h.position, h.department].filter(Boolean).join(" — "))}${h.mobile ? ` • <bdi dir="ltr">${esc(h.mobile)}</bdi>` : ""}</small></li>`;
   };
   const card = (r) => {
@@ -1226,7 +1228,7 @@ PAGES.housing = () => {
       ${game ? "" : `<ul class="hs-list">${beds.filter((h) => !h.empty).map(person).join("")}${free ? `<li class="hs-free">🛏 ${esc(t("hs.free"))} × ${free}</li>` : ""}</ul>`}</div>`;
   };
   $("#view").innerHTML = `${head(t("p.housing"), t("hs.desc"), `<button class="btn ghost" data-act="print">${esc(t("print"))}</button>`)}
-    ${H.length ? `<div class="grid kpis">${kpi(t("hs.rooms"), list.filter((r) => !r.rows.every((h) => h.note)).length)}${kpi(t("hs.people"), people.length)}${kpi(t("hs.empty"), empty)}${kpi(t("hs.unlinked"), people.filter((h) => !h.employee_id).length, t("hs.unlinked.t"))}</div>
+    ${H.length ? `<div class="grid kpis">${kpi(t("hs.rooms"), list.filter((r) => !r.rows.every((h) => h.note)).length)}${kpi(t("hs.people"), people.length)}${kpi(t("hs.empty"), empty)}${kpi(t("hs.unlinked"), people.filter((h) => !h.employee_id && !driver(h)).length, t("hs.unlinked.t"))}</div>
       <div class="toolbar no-print"><input class="input" id="hsQ" placeholder="${esc(t("hs.search"))}" value="${esc(tableState.housingQ || "")}" style="max-width:320px"></div>
       <div class="hs-grid">${show.map(card).join("") || `<div class="card empty">${esc(t("none"))}</div>`}</div>`
     : `<div class="card empty-state"><div class="big">🏠</div><h2>${esc(t("hs.none"))}</h2><p>${esc(t("hs.none.d"))}</p>${canEdit() && !laborOnly() ? `<a class="btn" href="#import">⬆ ${esc(t("empty.go"))}</a>` : ""}</div>`}`;
