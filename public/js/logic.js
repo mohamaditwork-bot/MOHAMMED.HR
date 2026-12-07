@@ -73,7 +73,7 @@ export function buildAlerts(employees, documents, settings = DEFAULT_SETTINGS, t
   const out = [];
   for (const d of documents) {
     const e = byId.get(d.employee_id);
-    if (!e || e.status === "left" || !docApplies(e, d.doc_type) || profileOnly(d.doc_type) || d.doc_type === "exit_reentry") continue;
+    if (!e || e.status === "left" || !docApplies(e, d.doc_type) || !laborTracks(e, d.doc_type) || profileOnly(d.doc_type) || d.doc_type === "exit_reentry") continue;
     const s = docStatus(d, settings, today);
     // A contract with a signed renewal ready is handled (renewed automatically) — no alert.
     if (d.doc_type === "contract" && s.status === "near" && renewalReady(d, (extra.appraisals || []).filter((a) => a.employee_id === d.employee_id), extra.attachments || [])) continue;
@@ -158,6 +158,13 @@ export function renewalReady(doc, appraisals = [], attachments = []) {
   const file = attachments.find((a) => a.employee_id === doc.employee_id && /تجديد|renewal|new contract/i.test(a.file_name || "") && String(a.created_at || "").slice(0, 10) > issue);
   if (file) return "file";
   return null;
+}
+
+// Contractor labor: the hotel follows only their Ajeer permit — the iqama and the rest belong to their company.
+// Those stay in the worker's file but never in lists, alerts or counts. Transferred staff (منقولين) are not labor here.
+export function laborTracks(emp, docType) {
+  if (emp?.kind !== "labor" || /^(منقولين|طرف ثالث)/.test(String(emp.company || ""))) return true;
+  return docType === "ajeer";
 }
 
 // Saudi nationals do not need a passport, residence permit (iqama) or work permit on file.
