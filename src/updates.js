@@ -602,6 +602,15 @@ async function upsertPerson(db, map, kind, f, out, stat) {
   return e;
 }
 
+// Leaving at the end of the contract (or of a notice period): the contract is not renewed and a follow-up is opened.
+async function markLeaving(db, e, id, why) {
+  const c = (await db.query("SELECT id, details FROM documents WHERE employee_id = $1 AND doc_type = 'contract'", [e.id]))[0];
+  const det = { ...(typeof c?.details === "string" ? JSON.parse(c.details || "{}") : c?.details || {}), no_renew: true, no_renew_reason: why || "مغادر" };
+  if (c) await db.query("UPDATE documents SET details = $1, updated_at = now() WHERE id = $2", [JSON.stringify(det), c.id]);
+  else await upsertDoc(db, e.id, "contract", { details: det });
+  await addTask(db, "contract", "مغادر — لا يجدد عقده", nm(e), id, why || "");
+}
+
 async function removeLeaver(db, map, id, why, out, stat, keep) {
   if (!id || keep?.has(id)) return;
   const e = map.get(id);
@@ -652,7 +661,22 @@ H.master = async (db, wb) => {
   }
   // Permanent leavers
   const pl = sheetBy(wb, /permenant leavers|permanent leavers/i);
-  if (pl) for (const g of sheetTable(pl, /^employee id$/i)) await removeLeaver(db, map, nid(g(/^national id/)), "موظف غادر", out, stat, keep);
+  if (pl) for (const g of sheetTable(pl, /^employee id$/i)) {
+    const id = nid(g(/^national id/));
+    const last = xdate(g(/^last working/));
+    // Still working out the notice period: stays until the last working day, flagged as not renewed.
+    if (id && last && last > today && !keep.has(id)) {
+      const e = map.get(id);
+      const note = txt(g(/^notes?$/));
+      const why = `فترة إشعار — آخر يوم عمل ${last}${note ? ` — ${note}` : ""}`;
+      if (e && e.status !== "left") {
+        await markLeaving(db, e, id, why);
+        out.push(`⏳ ${nm(e)} (${id}) في فترة إشعار — يبقى في النظام لين ${last}`);
+      } else out.push(`⏳ ${txt(g(/^arabic name/)) || txt(g(/^english name/)) || id} (${id}) في فترة إشعار لين ${last} وهو مو في النظام — ارجعه بـ«إرجاع» في ملف التصحيحات`);
+      continue;
+    }
+    await removeLeaver(db, map, id, "موظف غادر", out, stat, keep);
+  }
 
   // Casual (contractor) workers with municipal health card, iqama and Ajeer
   const cs = sheetBy(wb, /^casual$/i);
@@ -820,11 +844,7 @@ H.fixes = async (db, wb) => {
       await upsertDoc(db, e.id, type, { expiry: d, number, issue, details: det });
       out.push(`📄 ${nm(e)}: انتهاء ${field} ← ${d}${number ? ` (${number})` : ""}`);
     } else if (act === "عدم تجديد") {
-      const c = (await db.query("SELECT id, details FROM documents WHERE employee_id = $1 AND doc_type = 'contract'", [e.id]))[0];
-      const det = { ...(typeof c?.details === "string" ? JSON.parse(c.details || "{}") : c?.details || {}), no_renew: true, no_renew_reason: why || "مغادر" };
-      if (c) await db.query("UPDATE documents SET details = $1, updated_at = now() WHERE id = $2", [JSON.stringify(det), c.id]);
-      else await upsertDoc(db, e.id, "contract", { details: det });
-      await addTask(db, "contract", "مغادر — لا يجدد عقده", nm(e), id, why || "");
+      await markLeaving(db, e, id, why);
       out.push(`🚪 ${nm(e)} (${id}) ما يتجدد عقده — ${why || "مغادر"}`);
     } else if (act === "لا ينطبق") {
       // This person doesn't need this document (e.g. son/daughter or husband of a Saudi woman: no work permit).
