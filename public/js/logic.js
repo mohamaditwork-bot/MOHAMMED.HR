@@ -246,3 +246,31 @@ export const ATT_CODES = {
   OC: { ar: "تعويض راحة", en: "Day off clearing" },
   PC: { ar: "تعويض عطلة رسمية", en: "Public holiday cleared" },
 };
+
+// Leave in the attendance report: annual, sick, unpaid, exam, bereavement, and business trips.
+export const LEAVE_CODES = ["AL", "SL", "UL", "EL", "DL", "BT"];
+const nextDay = (d) => new Date(Date.parse(d + "T00:00:00Z") + 864e5).toISOString().slice(0, 10);
+
+// Days { "2026-11-21": "AL", … } → spells of the same leave, one after the other. A weekly day off inside
+// a spell does not break it; a working day or another code does. `days` counts only the leave days.
+export function leaveSpells(days) {
+  const dates = Object.keys(days || {}).sort();
+  const out = [];
+  let cur = null, gap = [];
+  for (const d of dates) {
+    const c = String(days[d] || "").toUpperCase();
+    if (cur && c === "DO") { gap.push(d); continue; }
+    if (cur && c === cur.code && (!gap.length || gap[0] === nextDay(cur.to)) && (gap.length ? nextDay(gap[gap.length - 1]) : nextDay(cur.to)) === d) {
+      cur.to = d; cur.days++; gap = []; continue;
+    }
+    cur = LEAVE_CODES.includes(c) ? { code: c, from: d, to: d, days: 1 } : null;
+    if (cur) out.push(cur);
+    gap = [];
+  }
+  return out;
+}
+
+// Where a spell stands on a given day, and the day the person is due back.
+export function spellState(s, today = new Date().toISOString().slice(0, 10)) {
+  return { state: s.to < today ? "ended" : s.from > today ? "upcoming" : "current", back: nextDay(s.to) };
+}

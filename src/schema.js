@@ -284,6 +284,8 @@ CREATE TABLE IF NOT EXISTS attendance (
   updated_at timestamptz DEFAULT now(),
   UNIQUE (period, emp_no)
 );
+-- every day's code for the whole period (leave spells, including leave already booked after the as-of date)
+ALTER TABLE attendance ADD COLUMN IF NOT EXISTS days jsonb;
 `;
 
 // Editable columns per table (anything else in a request is ignored).

@@ -7,7 +7,7 @@ import { toTrash, restoreFromTrash } from "./trash.js";
 import { renewContractDoc } from "./renewals.js";
 import { createAppraisal, TOKEN_RE } from "./appraisals.js";
 import { CRITERIA_SETS, defaultSetFor } from "../public/js/appraisal-criteria.js";
-import { docApplies, docStatus, deptAr, DEFAULT_SETTINGS } from "../public/js/logic.js";
+import { docApplies, docStatus, deptAr, leaveSpells, spellState, ATT_CODES, DEFAULT_SETTINGS } from "../public/js/logic.js";
 
 const XLSX = XLSXns.SSF ? XLSXns : XLSXns.default;
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -1164,17 +1164,18 @@ H.attendance = async (db, wb) => {
     days.push({ j, date: new Date(cur).toISOString().slice(0, 10) });
     cur += 864e5;
   });
-  const counted = days.filter((d) => d.date <= asOf);
   const list = [];
   for (const r of rows.slice(di + 1)) {
     const lead = r.slice(0, days[0].j).filter((c) => c !== null && String(c).trim() !== "");
     if (lead.length < 2 || !/^\d{1,8}$/.test(String(lead[0]).trim())) continue;
-    const counts = {};
-    for (const d of counted) {
+    const counts = {}, codes = {};
+    for (const d of days) {
       const code = String(r[d.j] ?? "").trim().toUpperCase();
-      if (code) counts[code] = (counts[code] || 0) + 1;
+      if (!/^[A-Z]{1,3}$/.test(code)) continue;
+      codes[d.date] = code; // the whole period: leave after the as-of date is already booked
+      if (d.date <= asOf) counts[code] = (counts[code] || 0) + 1;
     }
-    list.push({ emp_no: String(lead[0]).trim().padStart(6, "0"), name: txt(lead[1]), department: deptAr(txt(lead[2])) || null, counts });
+    list.push({ emp_no: String(lead[0]).trim().padStart(6, "0"), name: txt(lead[1]), department: deptAr(txt(lead[2])) || null, counts, days: codes });
   }
   if (!list.length) throw new Error("ما لقيت موظفين في ملف الحضور");
   const period = to.slice(0, 7);
@@ -1184,12 +1185,12 @@ H.attendance = async (db, wb) => {
   const emps = await db.query("SELECT id, emp_no, name_ar, name_en FROM employees WHERE emp_no ~ '^[0-9]{6}$'");
   const byNo = new Map(emps.map((e) => [e.emp_no, e]));
   await db.query("DELETE FROM attendance WHERE period = $1", [period]);
-  const cols = ["period", "period_from", "period_to", "as_of", "emp_no", "employee_id", "name", "department", "counts"];
+  const cols = ["period", "period_from", "period_to", "as_of", "emp_no", "employee_id", "name", "department", "counts", "days"];
   for (let i = 0; i < list.length; i += 100) {
     const vals = [];
     const part = list.slice(i, i + 100).map((a) => {
       const e = byNo.get(a.emp_no);
-      return `(${[period, from, to, asOf, a.emp_no, e?.id ?? null, e ? nm(e) : a.name, a.department, JSON.stringify(a.counts)].map((v) => { vals.push(v); return "$" + vals.length; }).join(",")})`;
+      return `(${[period, from, to, asOf, a.emp_no, e?.id ?? null, e ? nm(e) : a.name, a.department, JSON.stringify(a.counts), JSON.stringify(a.days)].map((v) => { vals.push(v); return "$" + vals.length; }).join(",")})`;
     });
     await db.query(`INSERT INTO attendance (${cols.join(",")}) VALUES ${part.join(",")}`, vals);
   }
@@ -1201,6 +1202,20 @@ H.attendance = async (db, wb) => {
     const e = byNo.get(a.emp_no);
     out.push(`${a.counts.X ? "🔴" : "🟠"} ${e ? nm(e) : a.name} (${a.department || "—"}): ${[a.counts.X && `${a.counts.X} غياب`, a.counts.SL && `${a.counts.SL} مرضي`].filter(Boolean).join(" • ")}`);
   }
+  // Leave on the as-of date, and leave already booked after it.
+  const lvName = (a) => { const e = byNo.get(a.emp_no); return e ? nm(e) : a.name; };
+  const dm = (d) => `${d.slice(8)}/${d.slice(5, 7)}`;
+  const lvText = (sp) => `${ATT_CODES[sp.code]?.ar || sp.code} ${sp.from === sp.to ? dm(sp.from) : `${dm(sp.from)}–${dm(sp.to)}`}`;
+  const now = [], next = [];
+  for (const a of list) {
+    for (const sp of leaveSpells(a.days)) {
+      const st = spellState(sp, asOf).state;
+      if (st === "current") now.push(`${lvName(a)} (${lvText(sp)})`);
+      else if (st === "upcoming") next.push(`${lvName(a)} (${lvText(sp)})`);
+    }
+  }
+  if (now.length) out.push(`🌴 في إجازة يوم ${asOf} (${now.length}): ${now.join("، ")}`);
+  if (next.length) out.push(`📅 إجازات جاية بعده (${next.length}): ${next.join("، ")}`);
   const lost = list.filter((a) => !byNo.has(a.emp_no));
   if (lost.length) out.push(`❔ مو مربوطين بالموقع (رقمهم الوظيفي مو مسجل أو غادروا): ${lost.map((a) => `${a.name} (${a.emp_no})`).join("، ")}`);
   return {
@@ -1209,40 +1224,76 @@ H.attendance = async (db, wb) => {
   };
 };
 
-async function closeDone(db) {
-  const open = await db.query("SELECT id, category, title, id_no FROM tasks WHERE status = 'open' AND id_no IS NOT NULL");
+// Follow-ups the data already shows as done are closed: after every upload, every day (cron) and on demand.
+const nameKey = (v) => String(v || "").replace(/[ً-ْـ]/g, "").replace(/[أإآ]/g, "ا").replace(/ى/g, "ي").replace(/ة/g, "ه").replace(/\s+/g, " ").trim().toLowerCase();
+export async function closeDone(db) {
+  const open = await db.query("SELECT id, category, title, person, id_no, created_at FROM tasks WHERE status = 'open'");
   if (!open.length) return [];
   const out = [];
   const label = Object.keys(FIX_DOCS).sort((a, b) => b.length - a.length);
+  const today = new Date().toISOString().slice(0, 10);
+  const emps = await db.query("SELECT id, kind, status, name_ar, name_en, id_no, nationality, platform, job_title, department, company, basic_salary FROM employees");
+  const byId = new Map(emps.map((e) => [String(e.id_no), e]));
+  const byName = new Map(); // a name that fits more than one person matches nobody
+  for (const e of emps) for (const n of new Set([nameKey(e.name_ar), nameKey(e.name_en)])) if (n) byName.set(n, byName.has(n) ? null : e);
+  // Gone: no longer on the site, and the leaving history, the left list or the recycle bin says so.
+  const gone = new Set([
+    ...(await leftIds(db)),
+    ...(await db.query("SELECT id_no FROM leavers WHERE last_day <= $1", [today])).map((r) => String(r.id_no)),
+    ...(await db.query("SELECT data->'row'->>'id_no' AS id_no FROM trash WHERE entity = 'employees'")).map((r) => String(r.id_no)),
+  ]);
   for (const t of open) {
-    const e = (await db.query("SELECT id, kind, status, name_ar, name_en, id_no, nationality, platform FROM employees WHERE id_no = $1", [String(t.id_no)]))[0];
-    if (!e || e.status === "left") continue;
-    const p = platformOf(e), title = String(t.title || "");
+    const title = String(t.title || "");
+    const id = t.id_no ? String(t.id_no).trim() : "";
+    // follow-ups from signed appraisals used to carry only the name
+    const e = id ? byId.get(id) : /^تقييم مكتمل — قرار العقد/.test(title) ? byName.get(nameKey(t.person)) || null : null;
+    const who = e ? nm(e) : t.person || id;
     let why = null;
-    if (t.category === "missing_date") {
-      const doc = label.find((l) => title.startsWith(l));
-      const type = doc && FIX_DOCS[doc];
-      if (type) {
-        const d = (await db.query("SELECT expiry_date FROM documents WHERE employee_id = $1 AND doc_type = $2 AND expiry_date IS NOT NULL", [e.id, type]))[0];
-        if (d) why = `${doc} مسجل لين ${anyDate(d.expiry_date)}`;
-        else if (!docApplies(e, type)) why = `${doc} لا ينطبق`;
+    if (/^تقييم أداء مكتمل/.test(title)) why = "تقييم أداء للعلم — ما يحتاج متابعة";
+    else if (e ? e.status === "left" : id && gone.has(id)) why = "غادر";
+    else if (!e && id && title === "مغادر في التأمينات — راجع حذفه") why = "انحذف من الموقع";
+    else if (!e) continue;
+    else {
+      const p = platformOf(e);
+      const doc = async (type) => (await db.query("SELECT doc_type, issue_date, expiry_date, details FROM documents WHERE employee_id = $1 AND doc_type = $2", [e.id, type]))[0];
+      if (t.category === "missing_date") {
+        const l = label.find((x) => title.startsWith(x));
+        const type = l && FIX_DOCS[l];
+        if (type) {
+          const d = await doc(type);
+          if (d && d.expiry_date) why = `${l} مسجل لين ${anyDate(d.expiry_date)}`;
+          else if (!docApplies(e, type)) why = `${l} لا ينطبق`;
+        }
+      } else if (title === "بدون عقد ساري في قوى") {
+        if (p.qiwa_contract === "✔") why = "عقده ساري في قوى";
+      } else if (title === "عقد ساري في قوى وغير مسجل في الموقع") {
+        why = "انضاف للموظفين";
+      } else if (title === "موظف جديد من قوى — كمّل بياناته") {
+        if (e.job_title && (e.department || e.company) && Number(e.basic_salary) > 0) why = "بياناته مكتملة (المسمى والقسم والراتب)";
+      } else if (title === "غير مسجل في التأمينات") {
+        if (p.gosi === "✔") why = "مسجل في التأمينات";
+      } else if (/نقل/.test(title) && ["followup", "platform"].includes(t.category)) {
+        if (p.muqeem === "✔" && p.qiwa_contract === "✔") why = "على كفالة الفندق في مقيم وعقده ساري في قوى";
+      } else if (/^تجديد /.test(title)) {
+        // «تجديد <document>»: done once that document is valid again (not expired, not close to expiry),
+        // or once the person no longer needs it («لا ينطبق»).
+        const l = label.find((x) => title.slice(6).startsWith(x));
+        const type = l && FIX_DOCS[l];
+        const d = type && (await doc(type));
+        if (type && !docApplies(e, type)) why = `${l} لا ينطبق`;
+        else if (d && docStatus(d, DEFAULT_SETTINGS).status === "ok") why = `${l} ساري لين ${anyDate(d.expiry_date)}`;
+      } else if (/^تقييم مكتمل — قرار العقد: (تجديد|تجديد مشروط)$/.test(title)) {
+        // renewal decided: done once the contract was renewed after the appraisal
+        const d = await doc("contract");
+        const since = anyDate(t.created_at) || today;
+        const det = (typeof d?.details === "string" ? JSON.parse(d.details || "{}") : d?.details) || {};
+        const renewed = (Array.isArray(det.renewals) ? det.renewals : []).some((r) => String(r.at || "") >= since) || (anyDate(d?.issue_date) || "") >= since;
+        if (renewed) why = `العقد تجدد لين ${anyDate(d.expiry_date)}`;
       }
-    } else if (title === "بدون عقد ساري في قوى") {
-      if (p.qiwa_contract === "✔") why = "عقده ساري في قوى";
-    } else if (/نقل/.test(title) && ["followup", "platform"].includes(t.category)) {
-      if (p.muqeem === "✔" && p.qiwa_contract === "✔") why = "على كفالة الفندق في مقيم وعقده ساري في قوى";
-    } else if (/^تجديد /.test(title)) {
-      // «تجديد <document>»: done once that document is valid again (not expired, not close to expiry),
-      // or once the person no longer needs it («لا ينطبق»).
-      const doc = label.find((l) => title.slice(6).startsWith(l));
-      const type = doc && FIX_DOCS[doc];
-      const d = type && (await db.query("SELECT doc_type, expiry_date, details FROM documents WHERE employee_id = $1 AND doc_type = $2", [e.id, type]))[0];
-      if (type && !docApplies(e, type)) why = `${doc} لا ينطبق`;
-      else if (d && docStatus(d, DEFAULT_SETTINGS).status === "ok") why = `${doc} ساري لين ${anyDate(d.expiry_date)}`;
     }
     if (!why) continue;
     await db.query("UPDATE tasks SET status = 'done' WHERE id = $1 AND status = 'open'", [t.id]);
-    out.push(`✅ ${nm(e)}: ${title} — انقفلت تلقائي (${why})`);
+    out.push(`✅ ${who}: ${title} — انقفلت تلقائي (${why})`);
   }
   return out;
 }

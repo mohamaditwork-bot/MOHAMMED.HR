@@ -4,7 +4,7 @@ import { renderDoc, sigPad, GRADES, DECISIONS, STATUS as APR_STATUS } from "./ap
 import { CRITERIA_SETS, defaultSetFor, ACCOR_GROUPS } from "./appraisal-criteria.js";
 import {
   DOC_TYPES, DEFAULT_SETTINGS, docStatus, buildAlerts, ratio, groupRatio, isSaudi, saudisNeeded, ruleCoverage, leavingReason, renewalReady, docApplies, profileOnly, laborTracks,
-  deptAr, reasonAr, ATT_CODES,
+  deptAr, reasonAr, ATT_CODES, leaveSpells, spellState,
 } from "./logic.js";
 
 // ================= helpers =================
@@ -619,6 +619,7 @@ PAGES.dashboard = () => {
       ${kpi(t("k.tasks"), D.tasks.filter((x) => x.status === "open").length, "", "", "tasks")}
       ${need !== null ? kpi(t("k.needed"), need, `${t("k.target")} ${st.saudization_target}%`, need ? "orange" : "green", "saudization") : ""}
     </div>
+    ${todoCard(docSt)}
     <div class="grid g3">
       <div class="card"><h3>${esc(t("c.saud"))}</h3><div class="chart" id="chSaud"></div></div>
       <div class="card"><h3>${esc(t("c.docs"))}</h3><div class="chart" id="chDocs"></div></div>
@@ -636,6 +637,7 @@ PAGES.dashboard = () => {
       <div class="card"><h3>${esc(t("c.funnel"))}</h3><div class="chart" id="chFunnel"></div></div>
     </div>
     <div id="dashAtt"></div>
+    <div id="dashLv"></div>
     <div id="dashTo"></div>`;
 
   $$("[data-go]").forEach((el) => el.addEventListener("click", () => {
@@ -645,6 +647,13 @@ PAGES.dashboard = () => {
     location.hash = p;
   }));
   $$("[data-emp]").forEach((el) => el.addEventListener("click", () => openProfile(+el.dataset.emp)));
+  $$("[data-todo]").forEach((el) => el.addEventListener("click", () => {
+    const [p, s] = el.dataset.todo.split("/");
+    if (p === "documents") for (const id of ["docs_staff", "docs_labor"]) tableState[id] = { ...(tableState[id] || { q: "", f: {}, sort: null }), chip: t("st." + s) };
+    if (p === "reports") tableState.report = s;
+    if (p === "tasks") tableState.tasksTab = "list";
+    if (location.hash === "#" + p) route(); else location.hash = p;
+  }));
   $("#aiIns")?.addEventListener("click", () => aiPanel($("#aiOut"), "insights", t("ai.insights")));
 
   const pal = palette();
@@ -681,8 +690,35 @@ PAGES.dashboard = () => {
   chart($("#chFunnel"), { color: pal, tooltip: { trigger: "item" },
     series: [{ type: "funnel", left: "10%", width: "80%", sort: "none", minSize: "20%", label: { position: "inside", color: "#fff", fontWeight: 700 }, data: stages.map((s) => ({ name: t("stage." + s), value: D.applicants.filter((a) => a.stage === s).length })) }] });
   renderAttendance($("#dashAtt"));
+  renderLeaves($("#dashLv"));
   renderTurnover($("#dashTo"));
 };
+
+// Everything that still needs someone, in one list; each line opens the page where it gets done.
+function todoCard(docSt) {
+  const live = docSt.filter((x) => EMP.get(x.d.employee_id)?.status !== "left");
+  const n = (s) => live.filter((x) => x.s.status === s).length;
+  const aprOf = (id) => (D.appraisals || []).filter((a) => a.employee_id === id);
+  const contracts = live.filter((x) => x.d.doc_type === "contract" && ["near", "expired"].includes(x.s.status)
+    && !renewalReady(x.d, aprOf(x.d.employee_id), D.attachments || []) && !leavingReason(x.d, aprOf(x.d.employee_id))).length;
+  const waiting = (D.appraisals || []).filter((a) => a.status === "manager" || a.status === "employee").length;
+  const quality = qualityChecks().reduce((s, [, list]) => s + list.length, 0);
+  const asOf = (D.attendance || []).map((a) => String(a.as_of || "").slice(0, 10)).sort().pop();
+  const stale = !asOf || (Date.now() - Date.parse(asOf + "T00:00:00Z")) / 864e5 > 7;
+  const items = [
+    ["📌", t("td.tasks"), D.tasks.filter((x) => x.status === "open").length, "tasks"],
+    ["⛔", t("td.expired"), n("expired"), "documents/expired"],
+    ["⏰", t("td.near"), n("near"), "documents/near"],
+    ["❓", t("td.nodate"), n("none"), "documents/none"],
+    ["📝", t("td.contracts"), contracts, "appraisals"],
+    ["✍️", t("td.sign"), waiting, "appraisals"],
+    ["🩺", t("td.quality"), quality, "reports/quality"],
+    ...(canEdit() && stale ? [["🗓️", asOf ? t("td.att").replace("{d}", "\u2066" + fmtDate(asOf) + "\u2069") : t("td.att0"), "", "import"]] : []),
+  ].filter((x) => x[2] === "" || x[2] > 0);
+  return `<div class="card todo-card"><h3>📋 ${esc(t("td.title"))}</h3>${items.length
+    ? `<ul>${items.map(([i, l, c, go]) => `<li class="click" data-todo="${go}"><span>${i} ${esc(l)}</span>${c === "" ? "" : `<b class="num">${c}</b>`}</li>`).join("")}</ul>`
+    : `<p class="muted">✔ ${esc(t("td.none"))}</p>`}</div>`;
+}
 
 // ================= dashboard: attendance (OASYS) and joiners / leavers =================
 const sectionHead = (title, sub, right = "") =>
@@ -749,7 +785,7 @@ function renderAttendance(box) {
     </div>
     ${periods.length > 1 ? `<div class="grid g2"><div class="card"><h3>${esc(t("at.trend"))}</h3><div class="chart" id="chAttTrend"></div></div></div>` : ""}`;
 
-  $("#attPer", box)?.addEventListener("change", (ev) => { tableState.attPeriod = ev.target.value; renderAttendance(box); });
+  $("#attPer", box)?.addEventListener("change", (ev) => { tableState.attPeriod = ev.target.value; renderAttendance(box); renderLeaves($("#dashLv")); });
   $$("[data-emp]", box).forEach((el) => el.addEventListener("click", () => openProfile(+el.dataset.emp)));
   const label = chartText();
   const dd = [...depts].reverse();
@@ -759,6 +795,72 @@ function renderAttendance(box) {
   if (periods.length > 1) chart($("#chAttTrend", box), { tooltip: { trigger: "axis" }, legend: { bottom: 0, textStyle: label }, grid: { top: 16, left: 8, right: 16, bottom: 36, containLabel: true },
     xAxis: { type: "category", data: periods.map((p) => monthName(p)), axisLabel: label }, yAxis: { type: "value", minInterval: 1, axisLabel: label },
     series: ["X", "SL", "UL"].map((k) => ({ name: codeLabel(k), type: "line", smooth: true, itemStyle: { color: ABS_COLORS[k] }, data: periods.map((p) => sum(k, all.filter((a) => a.period === p))) })) });
+}
+
+// Leave from the same attendance report: spells (from – to) per person, including leave already booked
+// after the as-of date. A report uploaded before the day codes were kept shows day counts only.
+const LV_TABS = { all: null, AL: ["AL"], SL: ["SL"], UL: ["UL"], other: ["EL", "DL", "BT"] };
+// a date inside Arabic text keeps its own order (dd-mm-yyyy)
+const ltrDate = (d) => "\u2066" + fmtDate(d) + "\u2069";
+const LV_COLORS = { AL: "#2f6fdf", SL: "#e8892a", UL: "#7f8fb5", EL: "#8a5cc2", DL: "#6b7184", BT: "#1f9d8a" };
+function renderLeaves(box) {
+  if (!box) return;
+  const all = D.attendance || [];
+  if (!all.length) { box.innerHTML = ""; return; }
+  const periods = [...new Set(all.map((a) => a.period))].sort();
+  const per = periods.includes(tableState.attPeriod) ? tableState.attPeriod : periods[periods.length - 1];
+  const rows = all.filter((a) => a.period === per);
+  const r0 = rows[0];
+  const today = new Date().toISOString().slice(0, 10);
+  const hasDays = rows.some((a) => a.days && Object.keys(a.days).length);
+  const tab = tableState.lvTab in LV_TABS ? tableState.lvTab : "all";
+  const inTab = (code) => !LV_TABS[tab] || LV_TABS[tab].includes(code);
+  const who = (a) => EMP.get(a.employee_id);
+  const nameCell = (a) => { const e = who(a); return `${esc(e ? empName(e) : a.name)}${e ? "" : ` <small class="muted">(${esc(t("at.unlinked"))})</small>`}<br><small class="muted">${esc(deptLabel(a.department))}</small>`; };
+  const rowAttr = (a) => (who(a) ? ` class="click" data-emp="${who(a).id}"` : "");
+  const typePill = (k) => `<span class="pill" style="background:${LV_COLORS[k] || "#777777"}22;color:${LV_COLORS[k] || "inherit"}">${esc(codeLabel(k))}</span>`;
+  const tabs = `<div class="tabs dash-tabs" id="lvTabs">${Object.keys(LV_TABS).map((k) => `<button class="${k === tab ? "on" : ""}" data-k="${k}">${esc(k === "all" ? t("vac.all") : k === "other" ? t("vac.othertab") : codeLabel(k))}</button>`).join("")}</div>`;
+  const top = sectionHead(t("vac.title"), t("vac.sub").replace("{f}", ltrDate(r0.period_from)).replace("{t}", ltrDate(r0.period_to)).replace("{a}", ltrDate(r0.as_of)), tabs);
+  let body;
+  if (hasDays) {
+    const spells = [];
+    for (const a of rows) for (const sp of leaveSpells(a.days)) spells.push({ ...sp, ...spellState(sp, today), a });
+    const people = (list) => new Set(list.map((x) => x.a.emp_no)).size;
+    const of = (codes) => spells.filter((x) => codes.includes(x.code));
+    const dayKpi = (label, codes, cls = "") => { const l = of(codes); return dkpi(label, l.reduce((n, x) => n + x.days, 0), t("vac.ppl").replace("{n}", people(l)), cls); };
+    const now = spells.filter((x) => x.state === "current"), next = spells.filter((x) => x.state === "upcoming");
+    const rank = { current: 0, upcoming: 1, ended: 2 };
+    const shown = spells.filter((x) => inTab(x.code)).sort((x, y) => rank[x.state] - rank[y.state]
+      || (x.state === "current" ? x.to.localeCompare(y.to) : x.state === "upcoming" ? x.from.localeCompare(y.from) : y.from.localeCompare(x.from)));
+    const stPill = (x) => x.state === "current" ? `<span class="pill s-ok">🟢 ${esc(t("vac.cur"))} — ${esc(t("vac.back"))} ${esc(ltrDate(x.back))}</span>`
+      : x.state === "upcoming" ? `<span class="pill s-near">🔵 ${esc(t("vac.up"))}</span>` : `<span class="pill">${esc(t("vac.end"))}</span>`;
+    body = `<div class="grid kpis">
+        ${dkpi(t("vac.now"), people(now), [...new Set(now.map((x) => codeLabel(x.code)))].join(" • "), "green")}
+        ${dkpi(t("vac.next"), people(next), next.length ? `${t("vac.from")} ${ltrDate(next.map((x) => x.from).sort()[0])}` : "", "blue")}
+        ${dayKpi(t("vac.annual"), ["AL"])}
+        ${dayKpi(t("vac.sick"), ["SL"], "orange")}
+        ${dayKpi(t("vac.unpaid"), ["UL"])}
+        ${dayKpi(t("vac.other"), ["EL", "DL", "BT"])}
+      </div>
+      <div class="card"><h3>${esc(t("vac.list"))} <span class="pill">${shown.length}</span></h3>
+        <div class="tbl compact" style="max-height:520px;overflow:auto"><table><thead><tr><th>${esc(f("name"))}</th><th>${esc(t("vac.type"))}</th><th class="num">${esc(t("vac.from"))}</th><th class="num">${esc(t("vac.to"))}</th><th class="num">${esc(t("vac.ndays"))}</th><th>${esc(t("vac.state"))}</th></tr></thead>
+        <tbody>${shown.map((x) => `<tr${rowAttr(x.a)}${x.state === "ended" ? ' style="opacity:.75"' : ""}><td>${nameCell(x.a)}</td><td>${typePill(x.code)}</td><td class="num">${esc(fmtDate(x.from))}</td><td class="num">${esc(fmtDate(x.to))}</td><td class="num">${x.days}</td><td>${stPill(x)}</td></tr>`).join("")
+          || `<tr><td colspan="6" class="empty">${esc(t("vac.none"))}</td></tr>`}</tbody></table></div></div>`;
+  } else {
+    // Counts only: the report was uploaded before the day codes were kept.
+    const codes = ["AL", "SL", "UL", "EL", "DL", "BT"].filter(inTab);
+    const c = (a, k) => Number(a.counts?.[k]) || 0;
+    const tot = (a) => codes.reduce((n, k) => n + c(a, k), 0);
+    const list = rows.filter((a) => tot(a)).sort((x, y) => tot(y) - tot(x));
+    body = `<div class="card note-card">ℹ️ ${esc(t("vac.redo"))}</div>
+      <div class="card"><h3>${esc(t("vac.list"))} <span class="pill">${list.length}</span></h3>
+        <div class="tbl compact" style="max-height:520px;overflow:auto"><table><thead><tr><th>${esc(f("name"))}</th>${codes.map((k) => `<th class="num">${esc(codeLabel(k))}</th>`).join("")}</tr></thead>
+        <tbody>${list.map((a) => `<tr${rowAttr(a)}><td>${nameCell(a)}</td>${codes.map((k) => `<td class="num">${c(a, k) || ""}</td>`).join("")}</tr>`).join("")
+          || `<tr><td colspan="${codes.length + 1}" class="empty">${esc(t("vac.none"))}</td></tr>`}</tbody></table></div></div>`;
+  }
+  box.innerHTML = top + body;
+  $$("#lvTabs button", box).forEach((b) => b.addEventListener("click", () => { tableState.lvTab = b.dataset.k; renderLeaves(box); }));
+  $$("[data-emp]", box).forEach((el) => el.addEventListener("click", () => openProfile(+el.dataset.emp)));
 }
 
 // Joiners come from the joining date (current staff, and people who have since left); leavers from the
@@ -1417,8 +1519,25 @@ PAGES.tasks = () => {
   if (tableState.tasksTab === "log" && isAdmin()) return activityPage();
   tasksList();
   if (isAdmin()) $(".page-head, .head", $("#view"))?.insertAdjacentHTML("afterend", taskTabs("list"));
+  if (canEdit()) {
+    $(".page-head .acts", $("#view"))?.insertAdjacentHTML("afterbegin", `<button class="btn" id="closeDone" title="${esc(t("cd.t"))}">🔄 ${esc(t("cd.btn"))}</button>`);
+    $("#closeDone")?.addEventListener("click", closeDoneNow);
+  }
   bindTaskTabs();
 };
+// The site closes every follow-up its data shows as done (valid document, renewed contract, person left…).
+async function closeDoneNow() {
+  const b = $("#closeDone");
+  if (b) b.disabled = true;
+  try {
+    const { closed } = await api("/api/closedone", { method: "POST", body: {} });
+    if (!closed.length) { toast(t("cd.none")); return; }
+    await refresh();
+    modal(`<header><h3>✅ ${esc(t("cd.title").replace("{n}", closed.length))}</h3><button class="x" data-close>×</button></header>
+      <div class="body"><ul class="cd-list">${closed.map((c) => `<li>${esc(c.replace(/^✅\s*/, ""))}</li>`).join("")}</ul></div>
+      <footer><button class="btn" data-close>${esc(t("cd.ok"))}</button></footer>`, "wide");
+  } catch (e) { toast(e.message, true); } finally { if (b && b.isConnected) b.disabled = false; }
+}
 const taskTabs = (on) => `<div class="tabs" id="taskTabs">${[["list", t("p.tasks")], ["log", "👤 " + t("act.title")]].map(([k, l]) => `<button class="${k === on ? "on" : ""}" data-tt="${k}">${esc(l)}</button>`).join("")}</div>`;
 const bindTaskTabs = () => $$("#taskTabs [data-tt]").forEach((b) => b.addEventListener("click", () => { tableState.tasksTab = b.dataset.tt; PAGES.tasks(); }));
 
@@ -1429,7 +1548,7 @@ const ACT = {
   login_failed: ["محاولة دخول خاطئة", "Failed sign-in"], logout_all: ["خرج من كل الأجهزة", "Signed out everywhere"],
   password_change: ["غيّر كلمة المرور", "Changed password"], hr_sign: ["اعتمد التقييم (الموارد البشرية)", "HR-approved an appraisal"],
   manager_sign: ["وقّع التقييم كمدير", "Signed as manager"], employee_sign: ["وقّع التقييم كموظف", "Signed as employee"],
-  renew_contracts: ["جدّد العقود", "Renewed contracts"], renew_contract: ["جدّد عقد", "Renewed a contract"], auto_renew: ["تجديد تلقائي للعقود", "Automatic contract renewal"],
+  close_done: ["حدّث المتابعات المنجزة", "Closed finished follow-ups"], renew_contracts: ["جدّد العقود", "Renewed contracts"], renew_contract: ["جدّد عقد", "Renewed a contract"], auto_renew: ["تجديد تلقائي للعقود", "Automatic contract renewal"],
   renew_link: ["جدّد رابط التقييم", "Renewed an appraisal link"], send_alerts: ["أرسل تنبيهات البريد", "Sent email alerts"],
   backup_download: ["نزّل نسخة احتياطية", "Downloaded a backup"], reset2fa: ["أعاد ضبط التحقق لمستخدم", "Reset a user's two-step"], reset_2fa: ["أعاد ضبط التحقق لمستخدم", "Reset a user's two-step"],
   reset_login: ["أعاد ضبط الدخول لمستخدم (من جديد)", "Reset a user's sign-in"],
@@ -2172,15 +2291,14 @@ const REPORTS = ["quality", "leavers", "saud", "docs", "staff", "payroll", "labo
 const REP_ICON = { quality: "🩺", leavers: "🚪", saud: "📊", docs: "⏰", staff: "👥", payroll: "💰", labor: "👷" };
 
 // Data quality: everything that still needs a person to complete or correct, grouped by problem.
-function qualityReport() {
+function qualityChecks() {
   const st = settings();
   const active = D.employees.filter((e) => e.status !== "left");
   const AR = /[\u0600-\u06FF]/;
-  const where = (e) => (groupOf(e) === "labor" ? e.company : e.department) || "—";
   const idCount = new Map();
   for (const e of D.employees) if (e.id_no) idCount.set(e.id_no, (idCount.get(e.id_no) || 0) + 1);
   const docsOf = (e) => D.documents.filter((d) => d.employee_id === e.id);
-  const checks = [
+  return [
     ["q.idbad", active.filter((e) => !/^[12]\d{9}$/.test(String(e.id_no || ""))), (e) => e.id_no || "—"],
     ["q.iddup", active.filter((e) => e.id_no && idCount.get(e.id_no) > 1), (e) => e.id_no],
     ["q.noar", active.filter((e) => groupOf(e) === "staff" && !AR.test(e.name_ar || "")), (e) => e.name_ar || "—"],
@@ -2194,6 +2312,11 @@ function qualityReport() {
     ["q.nodate", active.filter((e) => docsOf(e).some((d) => docStatus(d, st).status === "none")), (e) => docsOf(e).filter((d) => docStatus(d, st).status === "none").map((d) => docLabel(d.doc_type)).join(L() === "en" ? ", " : "، ")],
     ["q.expired", active.filter((e) => docsOf(e).some((d) => docStatus(d, st).status === "expired")), (e) => docsOf(e).filter((d) => docStatus(d, st).status === "expired").map((d) => `${docLabel(d.doc_type)} ${fmtDate(d.expiry_date)}`).join(L() === "en" ? ", " : "، ")],
   ];
+}
+function qualityReport() {
+  const active = D.employees.filter((e) => e.status !== "left");
+  const where = (e) => (groupOf(e) === "labor" ? e.company : e.department) || "—";
+  const checks = qualityChecks();
   const total = checks.reduce((s, [, list]) => s + list.length, 0);
   const n = (v) => `<span class="num">${esc(v)}</span>`;
   return `<div class="rsum"><div><span>${esc(t("q.people"))}</span><b>${active.length}</b></div><div><span>${esc(t("q.issues"))}</span><b>${total}</b></div><div><span>${esc(t("q.ok"))}</span><b>${checks.filter(([, l]) => !l.length).length} / ${checks.length}</b></div></div>
