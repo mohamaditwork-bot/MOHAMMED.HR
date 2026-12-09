@@ -253,6 +253,37 @@ CREATE TABLE IF NOT EXISTS housing (
 ALTER TABLE housing ADD COLUMN IF NOT EXISTS note text;
 -- 'renewal' = appraisal + contract-renewal decision; 'performance' = regular appraisal, no renewal
 ALTER TABLE appraisals ADD COLUMN IF NOT EXISTS purpose text DEFAULT 'renewal';
+-- Leaving history for the dashboard (people who left are removed from employees).
+-- source 'master' = the Master file's leaver sheets (rebuilt on every upload); 'site' = removed through a corrections file.
+CREATE TABLE IF NOT EXISTS leavers (
+  id serial PRIMARY KEY,
+  id_no text,
+  name text,
+  kind text,
+  department text,
+  company text,
+  position text,
+  join_date date,
+  last_day date,
+  reason text,
+  source text,
+  updated_at timestamptz DEFAULT now()
+);
+-- Monthly attendance (OASYS): one row per employee and pay period, with the number of days per code.
+CREATE TABLE IF NOT EXISTS attendance (
+  id serial PRIMARY KEY,
+  period text NOT NULL,
+  period_from date,
+  period_to date,
+  as_of date,
+  emp_no text NOT NULL,
+  employee_id integer REFERENCES employees(id) ON DELETE SET NULL,
+  name text,
+  department text,
+  counts jsonb,
+  updated_at timestamptz DEFAULT now(),
+  UNIQUE (period, emp_no)
+);
 `;
 
 // Editable columns per table (anything else in a request is ignored).

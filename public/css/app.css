@@ -676,3 +676,16 @@ small.en { display: block; text-align: right; unicode-bidi: isolate; }
 .hs-list small { display: block; }
 .hs-free { color: var(--muted); font-size: 13px; }
 @media print { .hs-grid { grid-template-columns: repeat(2, 1fr); } .hs-room { break-inside: avoid; } }
+
+/* dashboard: attendance and joiners / leavers sections */
+.dash-sec { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 30px 0 12px; padding-top: 18px; border-top: 1px solid var(--line); }
+.dash-sec h2 { margin: 0; font-size: 19px; }
+.dash-sec p { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
+.dash-sec-r select { min-width: 160px; }
+.dash-tabs { margin-bottom: 0; border-bottom: 0; }
+.kpi .v .kpi-txt { font-size: 19px; letter-spacing: 0; }
+.io-in { color: var(--green); font-weight: 700; }
+.io-out { color: var(--red); font-weight: 700; }
+td.att-x { color: var(--red); font-weight: 800; }
+.note-card { margin-bottom: 14px; color: var(--muted); }
+@media print { .dash-tabs, #attPer { display: none; } }
