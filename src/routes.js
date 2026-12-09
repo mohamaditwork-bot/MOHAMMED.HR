@@ -367,7 +367,7 @@ async function loadAll(env) {
   out.housing = clean(await db.query("SELECT id, room, room_type, name, department, position, mobile, nationality, employee_id, empty, note FROM housing ORDER BY id"));
   out.storage = (await db.query("SELECT pg_database_size(current_database()) AS bytes"))[0]?.bytes ?? null;
   out.appraisals = clean(await db.query(
-    `SELECT id, employee_id, period, manager_name, manager_title, status, total, grade, decision, decision_note, employee_wish, purpose,
+    `SELECT id, employee_id, period, manager_name, manager_title, status, total, grade, decision, decision_note, employee_wish, purpose, criteria_set,
             manager_signed_at, employee_signed_at, hr_name, hr_signed_at, token_mgr, token_emp, expires_at, created_by, created_at FROM appraisals ORDER BY created_at DESC`));
   // Read-only history for the dashboard, filled by the Master and attendance uploads.
   out.leavers = clean(await db.query("SELECT id, id_no, name, kind, department, company, position, join_date, last_day, reason, source FROM leavers ORDER BY last_day DESC NULLS LAST, id"));

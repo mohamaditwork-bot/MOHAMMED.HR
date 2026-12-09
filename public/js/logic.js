@@ -153,8 +153,9 @@ export function renewalReady(doc, appraisals = [], attachments = []) {
   const lastRenewal = hist.length ? String(hist[hist.length - 1].at || "") : "";
   const r = det.renewal;
   if (r && r.recommendation === "R" && r.employee_wish !== "N" && !(lastRenewal && (!r.at || String(r.at) <= lastRenewal))) return "form";
-  const apr = appraisals.find((a) => a.status === "completed" && (a.decision === "renew" || a.decision === "renew_conditional") && a.employee_wish !== "not_renew" && String(a.created_at || "").slice(0, 10) > issue);
-  if (apr) return "appraisal";
+  // The latest signed decision counts (appraisals come newest first): a redone appraisal replaces the earlier one.
+  const apr = appraisals.find((a) => a.status === "completed" && a.decision);
+  if (apr && (apr.decision === "renew" || apr.decision === "renew_conditional") && apr.employee_wish !== "not_renew" && String(apr.created_at || "").slice(0, 10) > issue) return "appraisal";
   const file = attachments.find((a) => a.employee_id === doc.employee_id && /تجديد|renewal|new contract/i.test(a.file_name || "") && String(a.created_at || "").slice(0, 10) > issue);
   if (file) return "file";
   return null;

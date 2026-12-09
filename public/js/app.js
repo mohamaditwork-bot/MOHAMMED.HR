@@ -1893,7 +1893,7 @@ function aprTable(rows, withEmp = true) {
       ${dec ? `<td>${a.purpose === "performance" ? `<span class="pill">${esc(t("apr.perf"))}</span>` : `<span class="dec-t ${esc(a.decision || "")}">${esc(a.decision ? bil(DECISIONS, a.decision) : "—")}</span>`}</td>` : ""}
       <td class="no-print apr-acts"><span class="row-acts">
         ${tok ? `<button class="btn sm" data-aprlink="${a.id}" data-tok="${esc(tok)}" data-st="${a.status === "manager" ? "manager" : "employee"}">🔗 ${esc(t(a.status === "manager" ? "apr.sendmgr" : "apr.sendemp"))}</button>` : ""}
-        ${perf && a.status === "completed" && canEdit() ? `<button class="btn ghost sm" data-aprrepeat="${a.id}" title="${esc(t("apr.repeat.t"))}" aria-label="${esc(t("apr.repeat"))}">↻</button>` : ""}
+        ${a.status !== "manager" && canEdit() ? `<button class="btn ghost sm" data-aprrepeat="${a.id}" title="${esc(t("apr.repeat.t"))}" aria-label="${esc(t("apr.repeat"))}">↻</button>` : ""}
         ${a.status !== "manager" ? `<button class="btn ghost sm" data-aprview="${a.id}">📄 ${esc(t("apr.view"))}</button>` : ""}
         ${canEdit() ? `<button class="btn ghost sm" data-aprdel="${a.id}" title="${esc(t("delete"))}">✕</button>` : ""}</span></td></tr>`;
     }).join("")}</tbody></table></div>`;
@@ -1904,7 +1904,8 @@ function bindApr(root, before = () => {}) {
   $$("[data-aprview]", root).forEach((b) => b.addEventListener("click", () => { before(); viewAppraisal(+b.dataset.aprview); }));
   $$("[data-aprrepeat]", root).forEach((b) => b.addEventListener("click", () => {
     const a = (D.appraisals || []).find((x) => x.id === +b.dataset.aprrepeat);
-    if (a) { before(); newAppraisal(a.employee_id, { purpose: "performance", manager_name: a.manager_name, manager_title: a.manager_title }); }
+    // Same employee, type, manager, period and form; the earlier appraisal stays as it is.
+    if (a) { before(); newAppraisal(a.employee_id, { purpose: a.purpose || "renewal", manager_name: a.manager_name, manager_title: a.manager_title, period: a.period, criteria_set: a.criteria_set }); }
   }));
   $$("[data-aprdel]", root).forEach((b) => b.addEventListener("click", async () => {
     if (!confirm(t("confirm.delete"))) return;
@@ -2100,7 +2101,7 @@ function newAppraisal(empId, pre = {}) {
   const m = modal(`<header><h3>+ ${esc(t("apr.new"))}</h3><button class="x" data-close>×</button></header>
     <div class="body"><form id="afrm" class="form-grid">
       <label>${esc(f("employee_id"))} *<select class="input" name="employee_id" required><option value=""></option>${OPTS.employee_id().map(([v, l]) => `<option value="${v}" ${String(empId) === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></label>
-      <label>${esc(t("apr.period"))}<input class="input" name="period" value="${y}"></label>
+      <label>${esc(t("apr.period"))}<input class="input" name="period" value="${esc(pre.period || y)}"></label>
       <label>${esc(t("apr.kind"))}<select class="input" name="purpose"><option value="renewal">${esc(t("apr.renewal"))}</option><option value="performance" ${pre.purpose === "performance" ? "selected" : ""}>${esc(t("apr.perf"))}</option></select></label>
       <label>${esc(t("apr.manager"))} *<input class="input" name="manager_name" required value="${esc(pre.manager_name || "")}"></label>
       <label>${esc(t("apr.mtitle"))}<input class="input" name="manager_title" value="${esc(pre.manager_title || "")}"></label>
@@ -2119,6 +2120,7 @@ function newAppraisal(empId, pre = {}) {
   empSel.addEventListener("change", autoSet);
   sel.addEventListener("change", showCrit);
   autoSet();
+  if (CRITERIA_SETS[pre.criteria_set]) { sel.value = pre.criteria_set; showCrit(); }
   $("#asave", m.root).onclick = async () => {
     const frm = $("#afrm", m.root);
     if (!frm.reportValidity()) return;

@@ -1232,11 +1232,13 @@ async function closeDone(db) {
     } else if (/نقل/.test(title) && ["followup", "platform"].includes(t.category)) {
       if (p.muqeem === "✔" && p.qiwa_contract === "✔") why = "على كفالة الفندق في مقيم وعقده ساري في قوى";
     } else if (/^تجديد /.test(title)) {
-      // «تجديد <document>»: done once that document is valid again (not expired, not close to expiry).
+      // «تجديد <document>»: done once that document is valid again (not expired, not close to expiry),
+      // or once the person no longer needs it («لا ينطبق»).
       const doc = label.find((l) => title.slice(6).startsWith(l));
       const type = doc && FIX_DOCS[doc];
       const d = type && (await db.query("SELECT doc_type, expiry_date, details FROM documents WHERE employee_id = $1 AND doc_type = $2", [e.id, type]))[0];
-      if (d && docStatus(d, DEFAULT_SETTINGS).status === "ok") why = `${doc} ساري لين ${anyDate(d.expiry_date)}`;
+      if (type && !docApplies(e, type)) why = `${doc} لا ينطبق`;
+      else if (d && docStatus(d, DEFAULT_SETTINGS).status === "ok") why = `${doc} ساري لين ${anyDate(d.expiry_date)}`;
     }
     if (!why) continue;
     await db.query("UPDATE tasks SET status = 'done' WHERE id = $1 AND status = 'open'", [t.id]);
