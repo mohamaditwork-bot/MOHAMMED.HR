@@ -4,7 +4,7 @@ import { renderDoc, sigPad, GRADES, DECISIONS, STATUS as APR_STATUS } from "./ap
 import { CRITERIA_SETS, defaultSetFor, ACCOR_GROUPS } from "./appraisal-criteria.js";
 import {
   DOC_TYPES, DEFAULT_SETTINGS, docStatus, buildAlerts, ratio, groupRatio, isSaudi, saudisNeeded, ruleCoverage, leavingReason, renewalReady, docApplies, profileOnly, laborTracks,
-  deptAr, reasonAr, ATT_CODES, leaveSpells, spellState,
+  deptAr, reasonAr, ATT_CODES, LEAVE_CODES, leaveSpells, spellState,
 } from "./logic.js";
 
 // ================= helpers =================
@@ -109,13 +109,14 @@ const I = {
   appraisals: "M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zm-1 7V3.5L18.5 9zM7 18l2.5-3 1.8 2.2L14 14l3 4z",
   reports: "M19 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zM9 17H7v-7h2zm4 0h-2V7h2zm4 0h-2v-4h2z",
   trash: "M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6zM19 4h-3.5l-1-1h-5l-1 1H5v2h14z",
+  leaves: "M19 4h-1V2h-2v2H8V2H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm0 16H5V9h14zm-8.5-2.5-3-3 1.4-1.4 1.6 1.6 4.6-4.6 1.4 1.4z",
   audit: "M13 3a9 9 0 0 0-9 9H1l4 4 4-4H6a7 7 0 1 1 2.1 5l-1.4 1.4A9 9 0 1 0 13 3zm-1 5v5l4.3 2.5.7-1.2-3.5-2.1V8z",
 };
 const icon = (k) => `<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="${I[k] || I.dashboard}"/></svg>`;
 
 const NAV = [
   ["nav.main", ["dashboard", "reports", "assistant"]],
-  ["nav.people", ["employees", "labor", "housing", "movements", "appraisals", "dependents"]],
+  ["nav.people", ["employees", "labor", "leaves", "housing", "movements", "appraisals", "dependents"]],
   ["nav.compliance", ["documents", "insurance", "platforms", "tasks"]],
   ["nav.growth", ["saudization", "recruitment"]],
   ["nav.tools", ["import", "trash"]],
@@ -132,6 +133,7 @@ function renderNav() {
     tasks: D.tasks.filter((x) => x.status === "open").length,
     recruitment: D.applicants.filter((a) => !["hired", "rejected"].includes(a.stage)).length,
     appraisals: (D.appraisals || []).filter((a) => a.purpose !== "performance" && a.status !== "completed").length,
+    leaves: onLeaveToday(),
   };
   let h = "";
   for (const [g, items, adminOnly] of NAV) {
@@ -802,7 +804,6 @@ function renderAttendance(box) {
 const LV_TABS = { all: null, AL: ["AL"], SL: ["SL"], UL: ["UL"], other: ["EL", "DL", "BT"] };
 // a date inside Arabic text keeps its own order (dd-mm-yyyy)
 const ltrDate = (d) => "\u2066" + fmtDate(d) + "\u2069";
-const LV_COLORS = { AL: "#2f6fdf", SL: "#e8892a", UL: "#7f8fb5", EL: "#8a5cc2", DL: "#6b7184", BT: "#1f9d8a" };
 function renderLeaves(box) {
   if (!box) return;
   const all = D.attendance || [];
@@ -818,7 +819,6 @@ function renderLeaves(box) {
   const who = (a) => EMP.get(a.employee_id);
   const nameCell = (a) => { const e = who(a); return `${esc(e ? empName(e) : a.name)}${e ? "" : ` <small class="muted">(${esc(t("at.unlinked"))})</small>`}<br><small class="muted">${esc(deptLabel(a.department))}</small>`; };
   const rowAttr = (a) => (who(a) ? ` class="click" data-emp="${who(a).id}"` : "");
-  const typePill = (k) => `<span class="pill" style="background:${LV_COLORS[k] || "#777777"}22;color:${LV_COLORS[k] || "inherit"}">${esc(codeLabel(k))}</span>`;
   const tabs = `<div class="tabs dash-tabs" id="lvTabs">${Object.keys(LV_TABS).map((k) => `<button class="${k === tab ? "on" : ""}" data-k="${k}">${esc(k === "all" ? t("vac.all") : k === "other" ? t("vac.othertab") : codeLabel(k))}</button>`).join("")}</div>`;
   const top = sectionHead(t("vac.title"), t("vac.sub").replace("{f}", ltrDate(r0.period_from)).replace("{t}", ltrDate(r0.period_to)).replace("{a}", ltrDate(r0.as_of)), tabs);
   let body;
@@ -844,7 +844,7 @@ function renderLeaves(box) {
       </div>
       <div class="card"><h3>${esc(t("vac.list"))} <span class="pill">${shown.length}</span></h3>
         <div class="tbl compact" style="max-height:520px;overflow:auto"><table><thead><tr><th>${esc(f("name"))}</th><th>${esc(t("vac.type"))}</th><th class="num">${esc(t("vac.from"))}</th><th class="num">${esc(t("vac.to"))}</th><th class="num">${esc(t("vac.ndays"))}</th><th>${esc(t("vac.state"))}</th></tr></thead>
-        <tbody>${shown.map((x) => `<tr${rowAttr(x.a)}${x.state === "ended" ? ' style="opacity:.75"' : ""}><td>${nameCell(x.a)}</td><td>${typePill(x.code)}</td><td class="num">${esc(fmtDate(x.from))}</td><td class="num">${esc(fmtDate(x.to))}</td><td class="num">${x.days}</td><td>${stPill(x)}</td></tr>`).join("")
+        <tbody>${shown.map((x) => `<tr${rowAttr(x.a)}${x.state === "ended" ? ' style="opacity:.75"' : ""}><td>${nameCell(x.a)}</td><td>${lvPill(x.code)}</td><td class="num">${esc(fmtDate(x.from))}</td><td class="num">${esc(fmtDate(x.to))}</td><td class="num">${x.days}</td><td>${stPill(x)}</td></tr>`).join("")
           || `<tr><td colspan="6" class="empty">${esc(t("vac.none"))}</td></tr>`}</tbody></table></div></div>`;
   } else {
     // Counts only: the report was uploaded before the day codes were kept.
@@ -858,10 +858,303 @@ function renderLeaves(box) {
         <tbody>${list.map((a) => `<tr${rowAttr(a)}><td>${nameCell(a)}</td>${codes.map((k) => `<td class="num">${c(a, k) || ""}</td>`).join("")}</tr>`).join("")
           || `<tr><td colspan="${codes.length + 1}" class="empty">${esc(t("vac.none"))}</td></tr>`}</tbody></table></div></div>`;
   }
-  box.innerHTML = top + body;
+  box.innerHTML = top + body + `<div class="lv-more no-print"><a class="btn ghost" href="#leaves">📊 ${esc(t("lvp.more"))}</a></div>`;
   $$("#lvTabs button", box).forEach((b) => b.addEventListener("click", () => { tableState.lvTab = b.dataset.k; renderLeaves(box); }));
   $$("[data-emp]", box).forEach((el) => el.addEventListener("click", () => openProfile(+el.dataset.emp)));
 }
+
+// ================= leaves page =================
+// Leave analysis from the attendance report: which department, which type, which days and who.
+// Every number follows the filters on top (type, department); the department charts and table always
+// show all departments so they can be compared, with the chosen one highlighted.
+const LV_GROUPS = ["AL", "SL", "UL", "other"];
+const lvGroup = (code) => (["AL", "SL", "UL"].includes(code) ? code : "other");
+// validated categorical steps for the light and dark surfaces: blue, orange, violet, aqua
+const LV_SERIES = { light: { AL: "#257de0", SL: "#f47230", UL: "#6a4ce2", other: "#00b894" }, dark: { AL: "#338ced", SL: "#e76624", UL: "#9887ef", other: "#00a888" } };
+const lvColor = (code) => LV_SERIES[isDark() ? "dark" : "light"][lvGroup(code)];
+const lvGroupLabel = (g) => (g === "other" ? t("vac.othertab") : codeLabel(g));
+const lvPill = (code) => `<span class="lv-pill"><i style="background:${lvColor(code)}"></i>${esc(codeLabel(code))}</span>`;
+const localToday = () => new Date().toLocaleDateString("en-CA");
+const dayList = (from, to) => { const out = []; for (let d = from; d && to && d <= to && out.length < 62; d = nextIso(d)) out.push(d); return out; };
+const nextIso = (d) => new Date(Date.parse(d + "T00:00:00Z") + 864e5).toISOString().slice(0, 10);
+const ddmm = (d) => `${d.slice(8, 10)}/${d.slice(5, 7)}`;
+const surfaceColor = () => getComputedStyle(document.body).getPropertyValue("--surface").trim() || (isDark() ? "#171a2e" : "#ffffff");
+
+function leaveData() {
+  const all = D.attendance || [];
+  const periods = [...new Set(all.map((a) => a.period))].sort();
+  const per = periods.includes(tableState.attPeriod) ? tableState.attPeriod : periods[periods.length - 1];
+  const rows = all.filter((a) => a.period === per);
+  const today = localToday();
+  const hasDays = rows.some((a) => a.days && Object.keys(a.days).length);
+  const r0 = rows[0] || {};
+  const dates = dayList(r0.period_from, r0.period_to);
+  const people = rows.map((a) => {
+    const e = EMP.get(a.employee_id);
+    const sp = hasDays ? leaveSpells(a.days).map((s) => ({ ...s, ...spellState(s, today), a })) : [];
+    const byCode = {};
+    if (hasDays) for (const s of sp) byCode[s.code] = (byCode[s.code] || 0) + s.days;
+    else for (const k of LEAVE_CODES) if (Number(a.counts?.[k])) byCode[k] = Number(a.counts[k]);
+    return { a, e, name: e ? empName(e) : a.name, dept: a.department || "—", sp, byCode };
+  });
+  return { periods, per, people, today, hasDays, dates, r0 };
+}
+
+// People on leave today (latest report), for the menu badge.
+function onLeaveToday() {
+  const all = D.attendance || [];
+  if (!all.length) return 0;
+  const per = [...new Set(all.map((a) => a.period))].sort().pop();
+  const today = localToday();
+  return all.filter((a) => a.period === per && LEAVE_CODES.includes(String(a.days?.[today] || "").toUpperCase())).length;
+}
+
+PAGES.leaves = () => {
+  const view = $("#view");
+  const LD = leaveData();
+  if (!LD.people.length) {
+    view.innerHTML = `${head(t("p.leaves"), t("lvp.desc"))}<div class="card empty-state"><div class="big">🌴</div><p>${esc(t("lvp.none.d"))}</p>${canEdit() ? `<a class="btn" href="#import">⬆ ${esc(t("p.import"))}</a>` : ""}</div>`;
+    return;
+  }
+  const { periods, per, people, today, hasDays, dates, r0 } = LD;
+  const tab = LV_GROUPS.includes(tableState.lvTab) ? tableState.lvTab : "all";
+  const groups = tab === "all" ? LV_GROUPS : [tab];
+  const inTab = (code) => groups.includes(lvGroup(code));
+  const depts = [...new Set(people.map((p) => p.dept))];
+  const dept = depts.includes(tableState.lvDept) ? tableState.lvDept : "";
+  const inDept = (p) => !dept || p.dept === dept;
+  const daysOf = (p, g = null) => Object.entries(p.byCode).filter(([k]) => inTab(k) && (!g || lvGroup(k) === g)).reduce((n, [, v]) => n + v, 0);
+  const nDays = dates.length || 30;
+  const deptStats = depts.map((d) => {
+    const ps = people.filter((p) => p.dept === d);
+    const by = Object.fromEntries(LV_GROUPS.map((g) => [g, ps.reduce((n, p) => n + daysOf(p, g), 0)]));
+    const total = groups.reduce((n, g) => n + by[g], 0);
+    return {
+      d, n: ps.length, by, total,
+      ppl: ps.filter((p) => daysOf(p)).length,
+      now: ps.filter((p) => p.sp.some((s) => s.state === "current" && inTab(s.code))).length,
+      avg: ps.length ? total / ps.length : 0,
+      rate: ps.length ? (total / (ps.length * nDays)) * 100 : 0,
+    };
+  }).sort((x, y) => y.total - x.total || y.rate - x.rate || x.d.localeCompare(y.d));
+  const scope = people.filter(inDept);
+  const spells = scope.flatMap((p) => p.sp.filter((s) => inTab(s.code)));
+  const cur = spells.filter((s) => s.state === "current"), next = spells.filter((s) => s.state === "upcoming");
+  const uniq = (list) => new Set(list.map((s) => s.a.emp_no)).size;
+  const totalDays = scope.reduce((n, p) => n + daysOf(p), 0);
+  const withLeave = scope.filter((p) => daysOf(p)).length;
+  const rate = scope.length ? (totalDays / (scope.length * nDays)) * 100 : NaN;
+  const topD = deptStats.find((x) => x.total);
+  const longest = [...spells].sort((x, y) => y.days - x.days)[0];
+  const avgLen = spells.length ? spells.reduce((n, s) => n + s.days, 0) / spells.length : NaN;
+  const nm = (p) => (p ? (p.e ? empName(p.e) : p.a.name) : "");
+
+  const tabs = `<div class="tabs no-print" id="lvpTabs">${["all", ...LV_GROUPS].map((k) => `<button class="${k === tab ? "on" : ""}" data-k="${k}">${k === "all" ? esc(t("vac.all")) : `<i class="lv-dot" style="background:${lvColor(k)}"></i>${esc(lvGroupLabel(k))}`}</button>`).join("")}</div>`;
+  const perSel = periods.length > 1 ? `<select class="input" id="lvpPer">${periods.map((p) => `<option value="${esc(p)}" ${p === per ? "selected" : ""}>${esc(monthName(p, true))}</option>`).join("")}</select>` : "";
+  const deptSel = `<select class="input" id="lvpDept"><option value="">${esc(t("lvp.alldepts"))}</option>${[...depts].sort((a, b) => deptLabel(a).localeCompare(deptLabel(b))).map((d) => `<option value="${esc(d)}" ${d === dept ? "selected" : ""}>${esc(deptLabel(d))}</option>`).join("")}</select>`;
+  const filtersOn = tab !== "all" || dept;
+  const sub = t("vac.sub").replace("{f}", ltrDate(r0.period_from)).replace("{t}", ltrDate(r0.period_to)).replace("{a}", ltrDate(r0.as_of));
+  const k = (l, v, h, cls = "") => dkpi(l, v, h, cls);
+  const dash = "—";
+
+  view.innerHTML = `${head(t("p.leaves"), sub, `<button class="btn ghost" id="lvpXls">⬇ ${esc(t("lvp.export"))}</button>`)}
+    ${tabs}
+    <div class="toolbar no-print">${perSel}${deptSel}<input class="input" id="lvpQ" placeholder="${esc(t("lvp.search"))}" value="${esc(tableState.lvQ || "")}">
+      ${filtersOn ? `<button class="btn ghost" id="lvpClear">✕ ${esc(t("lvp.clear"))}</button>` : ""}</div>
+    ${hasDays ? "" : `<div class="card note-card">ℹ️ ${esc(t("vac.redo"))}</div>`}
+    <div class="grid kpis lv-kpis">
+      ${k(t("vac.now"), hasDays ? uniq(cur) : dash, hasDays ? t("lvp.now.h").replace("{p}", pct((uniq(cur) / (scope.length || 1)) * 100)) : "", "green")}
+      ${k(t("vac.next"), hasDays ? uniq(next) : dash, next.length ? `${t("vac.from")} ${ltrDate(next.map((s) => s.from).sort()[0])}` : "", "blue")}
+      ${k(t("lvp.total"), fmtNum(totalDays), t("lvp.total.h").replace("{n}", withLeave).replace("{s}", hasDays ? spells.length : dash))}
+      ${k(t("lvp.top"), topD ? `<span class="kpi-txt">${esc(deptLabel(topD.d))}</span>` : dash, topD ? t("lvp.top.h").replace("{d}", topD.total).replace("{n}", topD.ppl) : "", "orange")}
+      ${k(t("lvp.rate"), pct(rate), t("lvp.rate.h").replace("{a}", fmtNum(withLeave ? totalDays / withLeave : 0, 1)))}
+      ${k(t("lvp.avglen"), hasDays && spells.length ? `${fmtNum(avgLen, 1)} <small>${esc(t("lvp.day"))}</small>` : dash, longest ? t("lvp.longest").replace("{n}", nm(people.find((p) => p.a === longest.a))).replace("{d}", longest.days) : "")}
+    </div>
+    <div class="grid g2">
+      <div class="card"><h3>${esc(t("lvp.bydept"))}</h3><p class="muted lv-hint">${esc(t("lvp.bydept.h"))}</p><div class="chart" id="chLvDept"></div></div>
+      <div class="card"><h3>${esc(t("lvp.deptrate"))}</h3><p class="muted lv-hint">${esc(t("lvp.deptrate.h").replace("{n}", nDays))}</p><div class="chart" id="chLvRate"></div></div>
+    </div>
+    ${hasDays ? `<div class="card lv-sec"><h3>${esc(t("lvp.daily"))}</h3><p class="muted lv-hint">${esc(t("lvp.daily.h"))}</p><div class="chart" id="chLvDaily"></div></div>` : ""}
+    <div class="card lv-sec"><h3>${esc(t("lvp.depts"))}</h3>
+      <div class="tbl compact"><table class="lv-dt"><thead><tr><th>${esc(t("lvp.dept"))}</th><th class="num">${esc(t("lvp.staff"))}</th>${hasDays ? `<th class="num">${esc(t("lvp.ontoday"))}</th>` : ""}
+        ${groups.map((g) => `<th class="num"><i class="lv-dot" style="background:${lvColor(g)}"></i>${esc(lvGroupLabel(g))}</th>`).join("")}
+        <th class="lv-sumh">${esc(t("lvp.sum"))}</th><th class="num">${esc(t("lvp.per"))}</th><th class="num">${esc(t("lvp.pct"))}</th></tr></thead>
+      <tbody>${deptStats.map((x) => `<tr class="click${x.d === dept ? " on" : ""}" data-dept="${esc(x.d)}"><td>${esc(deptLabel(x.d))}</td><td class="num">${x.n}</td>${hasDays ? `<td class="num">${x.now || ""}</td>` : ""}
+        ${groups.map((g) => `<td class="num">${x.by[g] || ""}</td>`).join("")}
+        <td><div class="lv-bar"><span class="trk"><span style="width:${topD ? Math.round((x.total / topD.total) * 100) : 0}%"></span></span><b>${x.total || ""}</b></div></td>
+        <td class="num">${x.total ? fmtNum(x.avg, 1) : ""}</td><td class="num">${x.total ? pct(x.rate) : ""}</td></tr>`).join("")}</tbody>
+      <tfoot><tr><th>${esc(t("total"))}</th><th class="num">${people.length}</th>${hasDays ? `<th class="num">${deptStats.reduce((n, x) => n + x.now, 0)}</th>` : ""}
+        ${groups.map((g) => `<th class="num">${deptStats.reduce((n, x) => n + x.by[g], 0)}</th>`).join("")}
+        <th>${deptStats.reduce((n, x) => n + x.total, 0)}</th><th class="num">${fmtNum(deptStats.reduce((n, x) => n + x.total, 0) / (people.length || 1), 1)}</th>
+        <th class="num">${pct((deptStats.reduce((n, x) => n + x.total, 0) / ((people.length || 1) * nDays)) * 100)}</th></tr></tfoot></table></div></div>
+    <div class="grid g2">
+      <div class="card"><h3>${esc(t("lvp.mix"))}${dept ? ` — ${esc(deptLabel(dept))}` : ""}</h3><p class="muted lv-hint">${esc(t("lvp.mix.h"))}</p><div class="chart" id="chLvMix"></div></div>
+      <div class="card"><h3>${esc(t("lvp.topemp"))}</h3><p class="muted lv-hint">${esc(t("lvp.topemp.h"))}</p><div id="lvpTop"></div></div>
+    </div>
+    ${hasDays ? `<div class="card lv-sec"><h3>${esc(t("lvp.cal"))} <span class="pill" id="lvpCalN"></span></h3>
+      <div class="lv-legend">${groups.map((g) => `<span><i class="lv-dot" style="background:${lvColor(g)}"></i>${esc(lvGroupLabel(g))}</span>`).join("")}<span><i class="lv-dot lv-today-dot"></i>${esc(t("lvp.today"))}</span><span class="muted">${esc(t("lvp.cal.h"))}</span></div>
+      <div class="lv-cal-wrap" id="lvpCal"></div></div>` : ""}
+    ${hasDays ? `<div class="card lv-sec"><div class="lv-cardh"><h3>${esc(t("vac.list"))} <span class="pill" id="lvpListN"></span></h3>
+        <select class="input no-print" id="lvpState"><option value="">${esc(t("lvp.st.all"))}</option>${["current", "upcoming", "ended"].map((s) => `<option value="${s}" ${tableState.lvState === s ? "selected" : ""}>${esc(t(s === "current" ? "vac.cur" : s === "upcoming" ? "vac.up" : "vac.end"))}</option>`).join("")}</select></div>
+        <div id="lvpList"></div></div>` : ""}`;
+
+  // ---- name lists (search re-draws only these, so the box keeps focus) ----
+  const lists = () => {
+    const q = (tableState.lvQ || "").trim().toLowerCase();
+    const match = (p) => !q || [p.name, p.a.name, p.a.emp_no, p.e?.name_en, p.e?.name_ar].some((v) => String(v || "").toLowerCase().includes(q));
+    const rowAttr = (p) => (p.e ? ` class="click" data-emp="${p.e.id}"` : "");
+    const nameCell = (p) => `${esc(nm(p))}${p.e ? "" : ` <small class="muted">(${esc(t("at.unlinked"))})</small>`}<br><small class="muted">${esc(deptLabel(p.dept))}</small>`;
+    const shown = scope.filter(match);
+    // top people
+    const top = shown.filter((p) => daysOf(p)).sort((x, y) => daysOf(y) - daysOf(x) || nm(x).localeCompare(nm(y))).slice(0, 15);
+    // top people: one bar each, split by type, on a shared scale
+    const maxTop = top.length ? daysOf(top[0]) : 1;
+    $("#lvpTop").innerHTML = top.length ? `<div class="lv-top">${top.map((p, i) => `<div class="lv-top-r${p.e ? " click" : ""}"${p.e ? ` data-emp="${p.e.id}"` : ""}>
+        <span class="lv-top-i">${i + 1}</span><span class="lv-top-n">${esc(nm(p))}<small class="muted">${esc(deptLabel(p.dept))}</small></span>
+        <span class="lv-top-b">${groups.filter((g) => daysOf(p, g)).map((g) => `<i style="width:${(daysOf(p, g) / maxTop) * 100}%;background:${lvColor(g)}" title="${esc(`${lvGroupLabel(g)}: ${daysOf(p, g)} ${t("lvp.day")}`)}"></i>`).join("")}</span>
+        <b class="lv-top-v">${daysOf(p)}</b></div>`).join("")}</div>` : `<div class="empty">${esc(t("vac.none"))}</div>`;
+    if (hasDays) {
+      // calendar: one row per person, one cell per day of the period
+      const calP = shown.filter((p) => p.sp.some((s) => inTab(s.code)));
+      const rank = (p) => { const s = p.sp.filter((x) => inTab(x.code)); return s.some((x) => x.state === "current") ? 0 : s.some((x) => x.state === "upcoming") ? 1 : 2; };
+      const first = (p) => p.sp.filter((x) => inTab(x.code)).map((x) => x.from).sort()[0] || "";
+      calP.sort((x, y) => rank(x) - rank(y) || first(x).localeCompare(first(y)));
+      const months = new Set();
+      $("#lvpCalN").textContent = calP.length;
+      $("#lvpCal").innerHTML = calP.length ? `<table class="lv-cal"><thead><tr><th class="lv-nm">${esc(f("name"))}</th>${dates.map((d) => {
+          const m = d.slice(0, 7), lab = !months.has(m) ? (months.add(m), monthName(m)) : "";
+          return `<th class="${d === today ? "today" : ""}${lab ? " mstart" : ""}" title="${esc(fmtDate(d))}">${lab ? `<span class="lv-m">${esc(lab)}</span>` : ""}<span class="d">${+d.slice(8, 10)}</span></th>`;
+        }).join("")}<th class="num">${esc(t("lvp.day"))}</th></tr></thead>
+        <tbody>${calP.map((p) => `<tr${rowAttr(p)}><td class="lv-nm">${nameCell(p)}</td>${dates.map((d) => {
+          const c = String(p.a.days?.[d] || "").toUpperCase();
+          const on = LEAVE_CODES.includes(c) && inTab(c);
+          return `<td class="${d === today ? "today" : ""}${on ? " on" : c === "DO" ? " do" : ""}"${on ? ` style="background:${lvColor(c)}" title="${esc(`${nm(p)} — ${codeLabel(c)} — ${fmtDate(d)}`)}"` : ""}></td>`;
+        }).join("")}<td class="num"><b>${daysOf(p)}</b></td></tr>`).join("")}</tbody></table>` : `<div class="empty">${esc(t("vac.none"))}</div>`;
+      // a narrow screen opens the calendar on today
+      const wrap = $("#lvpCal"), th = $("#lvpCal th.today");
+      if (th && wrap.scrollWidth > wrap.clientWidth) wrap.scrollLeft += th.getBoundingClientRect().left - wrap.getBoundingClientRect().left - wrap.clientWidth / 2;
+      // spells
+      const stF = ["current", "upcoming", "ended"].includes(tableState.lvState) ? tableState.lvState : "";
+      const ord = { current: 0, upcoming: 1, ended: 2 };
+      const ls = shown.flatMap((p) => p.sp.filter((s) => inTab(s.code) && (!stF || s.state === stF)).map((s) => ({ ...s, p })))
+        .sort((x, y) => ord[x.state] - ord[y.state] || (x.state === "current" ? x.to.localeCompare(y.to) : x.state === "upcoming" ? x.from.localeCompare(y.from) : y.from.localeCompare(x.from)));
+      const stPill = (x) => x.state === "current" ? `<span class="pill s-ok">🟢 ${esc(t("vac.cur"))} — ${esc(t("vac.back"))} ${esc(ltrDate(x.back))}</span>`
+        : x.state === "upcoming" ? `<span class="pill s-near">🔵 ${esc(t("vac.up"))}</span>` : `<span class="pill">${esc(t("vac.end"))}</span>`;
+      $("#lvpListN").textContent = ls.length;
+      $("#lvpList").innerHTML = `<div class="tbl compact" style="max-height:460px;overflow:auto"><table><thead><tr><th>${esc(f("name"))}</th><th>${esc(t("vac.type"))}</th><th class="num">${esc(t("vac.from"))}</th><th class="num">${esc(t("vac.to"))}</th><th class="num">${esc(t("vac.ndays"))}</th><th>${esc(t("vac.state"))}</th></tr></thead>
+        <tbody>${ls.map((x) => `<tr${rowAttr(x.p)}${x.state === "ended" ? ' style="opacity:.75"' : ""}><td>${nameCell(x.p)}</td><td>${lvPill(x.code)}</td><td class="num">${esc(fmtDate(x.from))}</td><td class="num">${esc(fmtDate(x.to))}</td><td class="num">${x.days}</td><td>${stPill(x)}</td></tr>`).join("")
+          || `<tr><td colspan="6" class="empty">${esc(t("vac.none"))}</td></tr>`}</tbody></table></div>`;
+    }
+    $$("#lvpTop [data-emp], #lvpCal [data-emp], #lvpList [data-emp]").forEach((el) => el.addEventListener("click", () => openProfile(+el.dataset.emp)));
+  };
+  lists();
+
+  // ---- filters ----
+  $$("#lvpTabs button").forEach((b) => b.addEventListener("click", () => { tableState.lvTab = b.dataset.k; route(); }));
+  $("#lvpPer")?.addEventListener("change", (ev) => { tableState.attPeriod = ev.target.value; route(); });
+  $("#lvpDept").addEventListener("change", (ev) => { tableState.lvDept = ev.target.value; route(); });
+  $("#lvpClear")?.addEventListener("click", () => { tableState.lvTab = "all"; tableState.lvDept = ""; route(); });
+  let qT;
+  $("#lvpQ").addEventListener("input", (ev) => { clearTimeout(qT); qT = setTimeout(() => { tableState.lvQ = ev.target.value; lists(); }, 150); });
+  $("#lvpState")?.addEventListener("change", (ev) => { tableState.lvState = ev.target.value; lists(); });
+  $$(".lv-dt [data-dept]").forEach((el) => el.addEventListener("click", () => { tableState.lvDept = el.dataset.dept === dept ? "" : el.dataset.dept; route(); }));
+  $("#lvpXls").addEventListener("click", () => {
+    if (!window.XLSX) return toast("Excel library is still loading", true);
+    const wb = XLSX.utils.book_new();
+    const add = (name, aoa) => { const ws = XLSX.utils.aoa_to_sheet(aoa); if (L() === "ar") ws["!views"] = [{ RTL: true }]; XLSX.utils.book_append_sheet(wb, ws, name.slice(0, 30)); };
+    add(t("lvp.depts"), [[t("lvp.dept"), t("lvp.staff"), ...(hasDays ? [t("lvp.ontoday")] : []), ...groups.map(lvGroupLabel), t("lvp.sum"), t("lvp.per"), t("lvp.pct")],
+      ...deptStats.map((x) => [deptLabel(x.d), x.n, ...(hasDays ? [x.now] : []), ...groups.map((g) => x.by[g]), x.total, +x.avg.toFixed(1), +x.rate.toFixed(1)])]);
+    if (hasDays) add(t("vac.list"), [[f("name"), t("lvp.empno"), t("lvp.dept"), t("vac.type"), t("vac.from"), t("vac.to"), t("vac.ndays"), t("vac.state")],
+      ...scope.flatMap((p) => p.sp.filter((s) => inTab(s.code)).map((s) => [nm(p), p.a.emp_no, deptLabel(p.dept), codeLabel(s.code), fmtDate(s.from), fmtDate(s.to), s.days, t(s.state === "current" ? "vac.cur" : s.state === "upcoming" ? "vac.up" : "vac.end")]))]);
+    else add(t("lvp.topemp"), [[f("name"), t("lvp.empno"), t("lvp.dept"), ...groups.map(lvGroupLabel), t("lvp.sum")],
+      ...scope.filter((p) => daysOf(p)).map((p) => [nm(p), p.a.emp_no, deptLabel(p.dept), ...groups.map((g) => daysOf(p, g)), daysOf(p)])]);
+    XLSX.writeFile(wb, `${t("p.leaves")}-${per}.xlsx`);
+  });
+
+  // ---- charts ----
+  const label = chartText();
+  const muted = { color: isDark() ? "#9a9db5" : "#6a6d82" };
+  const gap = surfaceColor();
+  const dim = (d) => (dept && d !== dept ? 0.35 : 1);
+  const dd = deptStats.filter((x) => x.total).reverse();
+  const deptH = (n) => Math.max(220, n * 30 + 70);
+  $("#chLvDept").style.height = deptH(dd.length) + "px";
+  $("#chLvRate").style.height = deptH(dd.length) + "px";
+  const cDept = chart($("#chLvDept"), {
+    tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, formatter: (ps) => {
+      const x = dd[ps[0].dataIndex];
+      return `<b>${esc(deptLabel(x.d))}</b><br>${groups.filter((g) => x.by[g]).map((g) => `<i class="lv-dot" style="background:${lvColor(g)}"></i>${esc(lvGroupLabel(g))}: ${x.by[g]} ${esc(t("lvp.day"))}`).join("<br>")}
+        <br><b>${esc(t("lvp.sum"))}: ${x.total} ${esc(t("lvp.day"))}</b> • ${esc(t("lvp.pplN").replace("{n}", x.ppl))} / ${x.n}`;
+    } },
+    legend: groups.length > 1 ? { bottom: 0, textStyle: label, icon: "roundRect" } : undefined,
+    grid: { top: 10, left: 8, right: 34, bottom: groups.length > 1 ? 34 : 8, containLabel: true },
+    xAxis: { type: "value", minInterval: 1, axisLabel: muted, splitLine: { lineStyle: { opacity: 0.35 } } },
+    yAxis: { type: "category", data: dd.map((x) => deptLabel(x.d)), axisLabel: { ...label, fontWeight: 600 }, axisTick: { show: false } },
+    series: groups.map((g, i) => ({
+      name: lvGroupLabel(g), type: "bar", stack: "d", barMaxWidth: 20,
+      itemStyle: { color: lvColor(g), borderColor: gap, borderWidth: 1 },
+      data: dd.map((x) => ({ value: x.by[g], itemStyle: { opacity: dim(x.d) } })),
+      label: i === groups.length - 1 ? { show: true, position: "right", color: label.color, fontWeight: 700, formatter: (p) => dd[p.dataIndex].total } : undefined,
+    })),
+  });
+  cDept?.on("click", (p) => { const x = dd[p.dataIndex]; if (x) { tableState.lvDept = x.d === dept ? "" : x.d; route(); } });
+
+  const rr = deptStats.filter((x) => x.total).sort((a, b) => a.rate - b.rate);
+  const cRate = chart($("#chLvRate"), {
+    tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, formatter: (ps) => {
+      const x = rr[ps[0].dataIndex];
+      return `<b>${esc(deptLabel(x.d))}</b><br>${esc(t("lvp.pct"))}: ${pct(x.rate)}<br>${x.total} ${esc(t("lvp.day"))} ÷ (${x.n} × ${nDays})<br>${esc(t("lvp.per"))}: ${fmtNum(x.avg, 1)} ${esc(t("lvp.day"))}`;
+    } },
+    grid: { top: 10, left: 8, right: 52, bottom: 8, containLabel: true },
+    xAxis: { type: "value", axisLabel: { ...muted, formatter: (v) => v + "%" }, splitLine: { lineStyle: { opacity: 0.35 } } },
+    yAxis: { type: "category", data: rr.map((x) => deptLabel(x.d)), axisLabel: { ...label, fontWeight: 600 }, axisTick: { show: false } },
+    series: [{ type: "bar", barMaxWidth: 18, itemStyle: { color: isDark() ? "#9ea3ff" : "#23234f", borderRadius: [0, 4, 4, 0] },
+      data: rr.map((x) => ({ value: +x.rate.toFixed(2), itemStyle: { opacity: dim(x.d) } })),
+      label: { show: true, position: "right", color: label.color, fontWeight: 700, formatter: (p) => pct(p.value) } }],
+  });
+  cRate?.on("click", (p) => { const x = rr[p.dataIndex]; if (x) { tableState.lvDept = x.d === dept ? "" : x.d; route(); } });
+
+  if (hasDays) {
+    const onDay = (d, g) => scope.filter((p) => { const c = String(p.a.days?.[d] || "").toUpperCase(); return LEAVE_CODES.includes(c) && inTab(c) && lvGroup(c) === g; });
+    const asOf = String(r0.as_of || "").slice(0, 10);
+    const ti = dates.indexOf(today);
+    const fi = dates.findIndex((d) => d > asOf);
+    chart($("#chLvDaily"), {
+      tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, formatter: (ps) => {
+        const d = dates[ps[0].dataIndex];
+        const who = groups.flatMap((g) => onDay(d, g).map((p) => ({ p, g })));
+        return `<b>${esc(fmtDate(d))}</b> — ${esc(t("lvp.pplN").replace("{n}", who.length))}<br>${who.slice(0, 12).map((w) => `<i class="lv-dot" style="background:${lvColor(w.g)}"></i>${esc(nm(w.p))}`).join("<br>")}${who.length > 12 ? `<br>+${who.length - 12}` : ""}`;
+      } },
+      legend: groups.length > 1 ? { bottom: 0, textStyle: label, icon: "roundRect" } : undefined,
+      grid: { top: 28, left: 8, right: 8, bottom: groups.length > 1 ? 34 : 8, containLabel: true },
+      xAxis: { type: "category", data: dates.map(ddmm), axisLabel: { ...muted, hideOverlap: true }, axisTick: { show: false } },
+      yAxis: { type: "value", minInterval: 1, axisLabel: muted, splitLine: { lineStyle: { opacity: 0.35 } } },
+      series: groups.map((g, i) => ({
+        name: lvGroupLabel(g), type: "bar", stack: "t", barMaxWidth: 16, barCategoryGap: "25%",
+        itemStyle: { color: lvColor(g), borderColor: gap, borderWidth: 1 },
+        data: dates.map((d) => onDay(d, g).length),
+        ...(i === 0 ? {
+          markLine: ti >= 0 ? { symbol: "none", silent: true, lineStyle: { color: label.color, type: "dashed", width: 1.5 }, label: { formatter: t("lvp.today"), color: label.color, position: "end" }, data: [{ xAxis: ti }] } : undefined,
+          markArea: fi >= 0 ? { silent: true, itemStyle: { color: isDark() ? "rgba(255,255,255,.05)" : "rgba(35,35,79,.05)" }, label: { show: true, position: "insideTop", color: muted.color, formatter: t("lvp.booked") }, data: [[{ xAxis: fi }, { xAxis: dates.length - 1 }]] } : undefined,
+        } : {}),
+      })),
+    });
+  }
+
+  const mixDays = (g) => scope.reduce((n, p) => n + Object.entries(p.byCode).filter(([c]) => lvGroup(c) === g).reduce((s, [, v]) => s + v, 0), 0);
+  const mix = LV_GROUPS.map((g) => ({ g, v: mixDays(g) })).filter((x) => x.v);
+  const mixTotal = mix.reduce((n, x) => n + x.v, 0);
+  const cMix = chart($("#chLvMix"), {
+    tooltip: { trigger: "item", formatter: (p) => `${esc(p.name)}: ${p.value} ${esc(t("lvp.day"))} (${p.percent}%)` },
+    legend: { bottom: 0, textStyle: label, icon: "roundRect" },
+    series: [{ type: "pie", radius: ["50%", "72%"], center: ["50%", "45%"], avoidLabelOverlap: true,
+      itemStyle: { borderColor: gap, borderWidth: 2, borderRadius: 4 },
+      label: { show: true, color: label.color, formatter: (p) => `${p.value} ${t("lvp.day")}\n${Math.round(p.percent)}%` },
+      data: mix.map((x) => ({ name: lvGroupLabel(x.g), value: x.v, g: x.g, itemStyle: { color: lvColor(x.g), opacity: tab === "all" || tab === x.g ? 1 : 0.35 } })) }],
+    graphic: [{ type: "text", left: "center", top: "39%", style: { text: `${mixTotal}\n${t("lvp.day")}`, fill: label.color, fontSize: 20, fontWeight: 800, textAlign: "center", lineHeight: 24, fontFamily: getComputedStyle(document.body).fontFamily } }],
+  });
+  cMix?.on("click", (p) => { const g = p.data?.g; if (g) { tableState.lvTab = tab === g ? "all" : g; route(); } });
+};
 
 // Joiners come from the joining date (current staff, and people who have since left); leavers from the
 // leaving history. Anyone still working is never counted as gone (they came back, or are in a notice period).
