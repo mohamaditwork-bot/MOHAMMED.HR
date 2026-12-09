@@ -4,6 +4,7 @@ import { renderDoc, sigPad, GRADES, DECISIONS, STATUS as APR_STATUS } from "./ap
 import { CRITERIA_SETS, defaultSetFor, ACCOR_GROUPS } from "./appraisal-criteria.js";
 import {
   DOC_TYPES, DEFAULT_SETTINGS, docStatus, buildAlerts, ratio, groupRatio, isSaudi, saudisNeeded, ruleCoverage, leavingReason, renewalReady, docApplies, profileOnly, laborTracks,
+  deptAr, reasonAr, ATT_CODES,
 } from "./logic.js";
 
 // ================= helpers =================
@@ -205,6 +206,7 @@ function chart(el, option) {
   const font = getComputedStyle(document.body).fontFamily;
   c.setOption({ backgroundColor: "transparent", textStyle: { fontFamily: font }, ...option });
   charts.push(c);
+  return c;
 }
 window.addEventListener("resize", () => charts.forEach((c) => c.resize()));
 const PALETTE = ["#23234f", "#c9a24b", "#2f62c9", "#1d8048", "#e8892a", "#8e44ad", "#16a3a3", "#c4372a", "#7f8c8d", "#5d6dd6"];
@@ -632,7 +634,9 @@ PAGES.dashboard = () => {
     </div>
     <div class="grid g2">
       <div class="card"><h3>${esc(t("c.funnel"))}</h3><div class="chart" id="chFunnel"></div></div>
-    </div>`;
+    </div>
+    <div id="dashAtt"></div>
+    <div id="dashTo"></div>`;
 
   $$("[data-go]").forEach((el) => el.addEventListener("click", () => {
     const [p, s, kind] = el.dataset.go.split("/");
@@ -676,7 +680,199 @@ PAGES.dashboard = () => {
   const stages = ["new", "screening", "interview", "offer", "hired"];
   chart($("#chFunnel"), { color: pal, tooltip: { trigger: "item" },
     series: [{ type: "funnel", left: "10%", width: "80%", sort: "none", minSize: "20%", label: { position: "inside", color: "#fff", fontWeight: 700 }, data: stages.map((s) => ({ name: t("stage." + s), value: D.applicants.filter((a) => a.stage === s).length })) }] });
+  renderAttendance($("#dashAtt"));
+  renderTurnover($("#dashTo"));
 };
+
+// ================= dashboard: attendance (OASYS) and joiners / leavers =================
+const sectionHead = (title, sub, right = "") =>
+  `<div class="dash-sec"><div><h2>${esc(title)}</h2>${sub ? `<p>${esc(sub)}</p>` : ""}</div>${right ? `<div class="dash-sec-r">${right}</div>` : ""}</div>`;
+const dkpi = (l, v, h, cls = "") => `<div class="card kpi ${cls}"><div class="l">${esc(l)}</div><div class="v num">${v}</div><div class="h">${esc(h || "")}</div></div>`;
+const deptLabel = (d) => (L() === "en" ? deptIn(d, true) || d : d) || "—";
+const codeLabel = (k) => ATT_CODES[k]?.[L() === "en" ? "en" : "ar"] || k;
+const monthName = (ym, long = false) => {
+  const [y, m] = String(ym).split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, 15)).toLocaleDateString(L() === "en" ? "en-GB" : "ar-u-ca-gregory-nu-latn", { month: long ? "long" : "short", year: "numeric", timeZone: "UTC" });
+};
+// Re-drawing one section: drop its old chart instances first.
+function freshCharts(box) {
+  $$(".chart", box).forEach((el) => window.echarts?.getInstanceByDom(el)?.dispose());
+  charts = charts.filter((c) => !c.isDisposed());
+}
+const chartText = () => ({ color: isDark() ? "#e8e9f3" : "#191a2c" });
+const ABS_COLORS = { X: "#c4372a", SL: "#e8892a", UL: "#7f8fb5" };
+
+function renderAttendance(box) {
+  if (!box) return;
+  freshCharts(box);
+  const all = D.attendance || [];
+  if (!all.length) {
+    box.innerHTML = `${sectionHead(t("at.title"))}<div class="card empty-state"><div class="big">🗓️</div><p>${esc(t("at.none.d"))}</p>${canEdit() ? `<a class="btn" href="#import">⬆ ${esc(t("p.import"))}</a>` : ""}</div>`;
+    return;
+  }
+  const periods = [...new Set(all.map((a) => a.period))].sort();
+  const per = periods.includes(tableState.attPeriod) ? tableState.attPeriod : periods[periods.length - 1];
+  const rows = all.filter((a) => a.period === per);
+  const c = (a, k) => Number(a.counts?.[k]) || 0;
+  const sum = (k, list = rows) => list.reduce((s, a) => s + c(a, k), 0);
+  const who = (k) => t("at.who").replace("{n}", rows.filter((a) => c(a, k)).length);
+  const byDept = {};
+  for (const a of rows) {
+    const d = (byDept[a.department || "—"] ||= { X: 0, SL: 0, UL: 0 });
+    for (const k of ["X", "SL", "UL"]) d[k] += c(a, k);
+  }
+  const depts = Object.entries(byDept).filter(([, v]) => v.X + v.SL + v.UL).sort((a, b) => b[1].X + b[1].SL + b[1].UL - (a[1].X + a[1].SL + a[1].UL));
+  const topDept = [...depts].sort((a, b) => b[1].X - a[1].X)[0];
+  const top = rows.filter((a) => c(a, "X") || c(a, "SL") || c(a, "UL"))
+    .sort((a, b) => c(b, "X") - c(a, "X") || c(b, "SL") - c(a, "SL") || c(b, "UL") - c(a, "UL"));
+  const r0 = rows[0];
+  const sel = periods.length > 1
+    ? `<select class="input" id="attPer">${periods.map((p) => `<option value="${esc(p)}" ${p === per ? "selected" : ""}>${esc(monthName(p, true))}</option>`).join("")}</select>` : "";
+  const codes = ["X", "SL", "UL", "AL"];
+  box.innerHTML = `${sectionHead(t("at.title"), t("at.sub").replace("{f}", fmtDate(r0.period_from)).replace("{t}", fmtDate(r0.period_to)).replace("{a}", fmtDate(r0.as_of)), sel)}
+    <div class="grid kpis">
+      ${dkpi(t("at.absent"), sum("X"), who("X"), "red")}
+      ${dkpi(t("at.sick"), sum("SL"), who("SL"), "orange")}
+      ${dkpi(t("at.unpaid"), sum("UL"), who("UL"))}
+      ${dkpi(t("at.annual"), sum("AL"), who("AL"), "blue")}
+      ${dkpi(t("at.topdept"), topDept && topDept[1].X ? `<span class="kpi-txt">${esc(deptLabel(topDept[0]))}</span>` : "—", topDept && topDept[1].X ? `${topDept[1].X} ${t("at.xdays")}` : "")}
+      ${dkpi(t("at.staff"), rows.length, monthName(per, true))}
+    </div>
+    <div class="grid g2">
+      <div class="card"><h3>${esc(t("at.bydept"))}</h3><div class="chart" id="chAttDept" style="height:${Math.max(240, depts.length * 32 + 70)}px"></div></div>
+      <div class="card"><h3>${esc(t("at.top"))} <span class="pill s-expired">${top.length}</span></h3>
+        <div class="tbl compact" style="max-height:440px;overflow:auto"><table><thead><tr><th>${esc(f("name"))}</th>${codes.map((k) => `<th class="num">${esc(codeLabel(k))}</th>`).join("")}</tr></thead>
+        <tbody>${top.map((a) => {
+          const e = EMP.get(a.employee_id);
+          return `<tr${e ? ` class="click" data-emp="${e.id}"` : ""}><td>${esc(e ? empName(e) : a.name)}${e ? "" : ` <small class="muted">(${esc(t("at.unlinked"))})</small>`}<br><small class="muted">${esc(deptLabel(a.department))}</small></td>${codes.map((k) => `<td class="num${k === "X" && c(a, k) ? " att-x" : ""}">${c(a, k) || ""}</td>`).join("")}</tr>`;
+        }).join("") || `<tr><td colspan="5" class="empty">✓</td></tr>`}</tbody></table></div></div>
+    </div>
+    ${periods.length > 1 ? `<div class="grid g2"><div class="card"><h3>${esc(t("at.trend"))}</h3><div class="chart" id="chAttTrend"></div></div></div>` : ""}`;
+
+  $("#attPer", box)?.addEventListener("change", (ev) => { tableState.attPeriod = ev.target.value; renderAttendance(box); });
+  $$("[data-emp]", box).forEach((el) => el.addEventListener("click", () => openProfile(+el.dataset.emp)));
+  const label = chartText();
+  const dd = [...depts].reverse();
+  chart($("#chAttDept", box), { tooltip: { trigger: "axis", axisPointer: { type: "shadow" } }, legend: { bottom: 0, textStyle: label }, grid: { top: 10, left: 8, right: 16, bottom: 36, containLabel: true },
+    xAxis: { type: "value", minInterval: 1, axisLabel: label }, yAxis: { type: "category", data: dd.map(([d]) => deptLabel(d)), axisLabel: label },
+    series: ["X", "SL", "UL"].map((k) => ({ name: codeLabel(k), type: "bar", stack: "a", barMaxWidth: 22, itemStyle: { color: ABS_COLORS[k] }, data: dd.map(([, v]) => v[k]) })) });
+  if (periods.length > 1) chart($("#chAttTrend", box), { tooltip: { trigger: "axis" }, legend: { bottom: 0, textStyle: label }, grid: { top: 16, left: 8, right: 16, bottom: 36, containLabel: true },
+    xAxis: { type: "category", data: periods.map((p) => monthName(p)), axisLabel: label }, yAxis: { type: "value", minInterval: 1, axisLabel: label },
+    series: ["X", "SL", "UL"].map((k) => ({ name: codeLabel(k), type: "line", smooth: true, itemStyle: { color: ABS_COLORS[k] }, data: periods.map((p) => sum(k, all.filter((a) => a.period === p))) })) });
+}
+
+// Joiners come from the joining date (current staff, and people who have since left); leavers from the
+// leaving history. Anyone still working is never counted as gone (they came back, or are in a notice period).
+function turnoverData(kind) {
+  const today = new Date().toISOString().slice(0, 10);
+  const fits = (k) => kind === "all" || (kind === "labor" ? k === "labor" : k === "staff");
+  const active = D.employees.filter((e) => e.status !== "left");
+  const cur = new Map(active.map((e) => [String(e.id_no), e]));
+  const working = (l) => { const e = cur.get(String(l.id_no)); return !!e && !(e.join_date && e.join_date > l.last_day); };
+  const lv = (D.leavers || []).filter((l) => fits(l.kind) && l.last_day);
+  const pos = (x) => x.position || x.company || "";
+  const exits = lv.filter((l) => l.last_day <= today && !working(l))
+    .map((l) => ({ io: "out", name: l.name, dept: l.department || "—", pos: pos(l), date: l.last_day, reason: l.reason }));
+  const upcoming = lv.filter((l) => l.last_day > today)
+    .map((l) => ({ name: l.name, dept: l.department || "—", pos: pos(l), date: l.last_day, reason: l.reason, emp: cur.get(String(l.id_no))?.id }))
+    .sort((a, b) => a.date.localeCompare(b.date));
+  const joins = [
+    ...active.filter((e) => fits(e.kind) && e.join_date)
+      .map((e) => ({ io: "in", name: empName(e), dept: deptAr(e.department) || "—", pos: e.kind === "labor" ? e.company || e.job_title || "" : e.job_title || "", date: e.join_date, emp: e.id })),
+    ...lv.filter((l) => l.join_date && l.last_day <= today && !working(l))
+      .map((l) => ({ io: "in", name: l.name, dept: l.department || "—", pos: pos(l), date: l.join_date })),
+  ].filter((j) => j.date >= "2024-01-01" && j.date <= today);
+  const head = active.filter((e) => fits(e.kind));
+  return { today, exits, joins, upcoming, head };
+}
+
+function renderTurnover(box) {
+  if (!box) return;
+  freshCharts(box);
+  const kind = ["staff", "labor", "all"].includes(tableState.toKind) ? tableState.toKind : "staff";
+  const { today, exits, joins, upcoming, head } = turnoverData(kind);
+  const months = [];
+  const now = new Date();
+  for (let i = 11; i >= 0; i--) months.push(new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - i, 1)).toISOString().slice(0, 7));
+  const from = months[0] + "-01", thisM = today.slice(0, 7);
+  const ex12 = exits.filter((x) => x.date >= from), jn12 = joins.filter((x) => x.date >= from);
+  const inM = (list, m) => list.filter((x) => x.date.slice(0, 7) === m);
+  const countBy = (list, key) => Object.entries(list.reduce((o, x) => ((o[key(x)] = (o[key(x)] || 0) + 1), o), {})).sort((a, b) => b[1] - a[1]);
+  const exD = countBy(ex12, (x) => x.dept);
+  const reasonOf = (x) => (x.reason ? (L() === "en" ? x.reason : reasonAr(x.reason)) : t("to.noreason"));
+  const reasons = countBy(ex12, reasonOf);
+  const avg = (head.length + (head.length - jn12.length + ex12.length)) / 2;
+  const rate = avg > 0 ? (ex12.length / avg) * 100 : NaN;
+  // Departments: joined / left in 12 months, headcount now, turnover.
+  const deptNow = countBy(head, (e) => deptAr(e.department) || "—");
+  const names = [...new Set([...deptNow.map(([d]) => d), ...exD.map(([d]) => d), ...countBy(jn12, (x) => x.dept).map(([d]) => d)])];
+  const deptRows = names.map((d) => {
+    const n = deptNow.find(([k]) => k === d)?.[1] || 0, j = jn12.filter((x) => x.dept === d).length, o = ex12.filter((x) => x.dept === d).length;
+    const a = (n + (n - j + o)) / 2;
+    return { d, n, j, o, r: a > 0 ? (o / a) * 100 : NaN };
+  }).sort((a, b) => b.o - a.o || b.j - a.j || b.n - a.n);
+  const sel = months.includes(tableState.toMonth) ? tableState.toMonth : thisM;
+  const tabs = `<div class="tabs dash-tabs" id="toTabs">${["staff", "labor", "all"].map((k) => `<button class="${k === kind ? "on" : ""}" data-k="${k}">${esc(t("to." + k))}</button>`).join("")}</div>`;
+  const empty = !(D.leavers || []).length ? `<div class="card note-card">ℹ️ ${esc(t("to.none.d"))}</div>` : "";
+  box.innerHTML = `${sectionHead(t("to.title"), t("to.sub"), tabs)}${empty}
+    <div class="grid kpis">
+      ${dkpi(t("to.in.m"), inM(joins, thisM).length, monthName(thisM, true), "green")}
+      ${dkpi(t("to.out.m"), inM(exits, thisM).length, monthName(thisM, true), "red")}
+      ${dkpi(t("to.in12"), jn12.length, `${monthName(months[0])} – ${monthName(thisM)}`)}
+      ${dkpi(t("to.out12"), ex12.length, `${monthName(months[0])} – ${monthName(thisM)}`)}
+      ${dkpi(t("to.topdept"), exD.length ? `<span class="kpi-txt">${esc(deptLabel(exD[0][0]))}</span>` : "—", exD.length ? t("to.topdept.h").replace("{n}", exD[0][1]) : "", "orange")}
+      ${dkpi(t("to.rate"), pct(rate), t("to.rate.h").replace("{n}", fmtNum(avg, 1)), "blue")}
+    </div>
+    <div class="grid g2">
+      <div class="card"><h3>${esc(t("to.monthly"))}</h3><div class="chart" id="chToMonth"></div></div>
+      <div class="card"><h3>${esc(t("to.bydept"))}</h3><div class="chart" id="chToDept" style="height:${Math.max(240, Math.min(exD.length, 14) * 30 + 60)}px"></div></div>
+    </div>
+    <div class="grid g2">
+      <div class="card" id="toList"></div>
+      <div class="card"><h3>${esc(t("to.reasons"))}</h3><div class="chart" id="chToWhy"></div></div>
+    </div>
+    <div class="grid g2">
+      <div class="card"><h3>${esc(t("to.depts"))}</h3>
+        <div class="tbl compact" style="max-height:420px;overflow:auto"><table><thead><tr><th>${esc(t("to.dept"))}</th><th class="num">${esc(t("to.in"))}</th><th class="num">${esc(t("to.out"))}</th><th class="num">${esc(t("to.now"))}</th><th class="num">${esc(t("to.turn"))}</th></tr></thead>
+        <tbody>${deptRows.map((r) => `<tr><td>${esc(deptLabel(r.d))}</td><td class="num io-in">${r.j || ""}</td><td class="num io-out">${r.o || ""}</td><td class="num">${r.n}</td><td class="num">${isFinite(r.r) && r.o ? pct(r.r) : ""}</td></tr>`).join("")}</tbody>
+        <tfoot><tr><th>${esc(t("total"))}</th><th class="num">${jn12.length}</th><th class="num">${ex12.length}</th><th class="num">${head.length}</th><th class="num">${pct(rate)}</th></tr></tfoot></table></div></div>
+      <div class="card" id="toUp"><h3>${esc(t("to.upcoming"))} <span class="pill s-near">${upcoming.length}</span></h3>
+        <div class="tbl compact" style="max-height:420px;overflow:auto"><table><thead><tr><th>${esc(f("name"))}</th><th>${esc(t("to.date"))}</th><th>${esc(t("to.reason"))}</th></tr></thead>
+        <tbody>${upcoming.map((u) => `<tr${u.emp ? ` class="click" data-emp="${u.emp}"` : ""}><td>${esc(u.name)}<br><small class="muted">${esc(deptLabel(u.dept))}</small></td><td class="num">${esc(fmtDate(u.date))}</td><td>${esc(reasonOf(u))}</td></tr>`).join("") || `<tr><td colspan="3" class="empty">✓</td></tr>`}</tbody></table></div></div>
+    </div>`;
+
+  const list = (m) => {
+    const rows = [...inM(joins, m), ...inM(exits, m)].sort((a, b) => a.date.localeCompare(b.date));
+    $("#toList", box).innerHTML = `<h3>${esc(t("to.list").replace("{m}", monthName(m, true)))} <span><span class="pill s-ok">${inM(joins, m).length} ${esc(t("to.in"))}</span> <span class="pill s-expired">${inM(exits, m).length} ${esc(t("to.out"))}</span></span></h3>
+      <div class="tbl compact" style="max-height:420px;overflow:auto"><table><thead><tr><th></th><th>${esc(f("name"))}</th><th>${esc(t("to.pos"))}</th><th>${esc(t("to.date"))}</th><th>${esc(t("to.reason"))}</th></tr></thead>
+      <tbody>${rows.map((x) => `<tr${x.emp ? ` class="click" data-emp="${x.emp}"` : ""}><td><span class="pill ${x.io === "in" ? "s-ok" : "s-expired"}">${esc(t(x.io === "in" ? "to.joined" : "to.left"))}</span></td><td>${esc(x.name)}<br><small class="muted">${esc(deptLabel(x.dept))}</small></td><td>${esc(x.pos)}</td><td class="num">${esc(fmtDate(x.date))}</td><td>${x.io === "out" ? esc(reasonOf(x)) : ""}</td></tr>`).join("") || `<tr><td colspan="5" class="empty">${esc(t("to.nomonth"))}</td></tr>`}</tbody></table></div>`;
+    $$("[data-emp]", $("#toList", box)).forEach((el) => el.addEventListener("click", () => openProfile(+el.dataset.emp)));
+  };
+  list(sel);
+  $$("#toTabs button", box).forEach((b) => b.addEventListener("click", () => { tableState.toKind = b.dataset.k; renderTurnover(box); }));
+  $$("#toUp [data-emp]", box).forEach((el) => el.addEventListener("click", () => openProfile(+el.dataset.emp)));
+
+  const label = chartText();
+  const mc = chart($("#chToMonth", box), { tooltip: { trigger: "axis", axisPointer: { type: "shadow" } }, legend: { bottom: 0, textStyle: label }, grid: { top: 16, left: 8, right: 8, bottom: 36, containLabel: true },
+    xAxis: { type: "category", data: months.map((m) => monthName(m)), axisLabel: { ...label, interval: 0, rotate: 35 }, triggerEvent: true },
+    yAxis: { type: "value", minInterval: 1, axisLabel: label },
+    series: [
+      { name: t("to.in"), type: "bar", barMaxWidth: 18, itemStyle: { color: "#1d8048" }, label: { show: true, position: "top", color: label.color, fontSize: 10, formatter: (p) => p.value || "" }, data: months.map((m) => inM(joins, m).length) },
+      { name: t("to.out"), type: "bar", barMaxWidth: 18, itemStyle: { color: "#c4372a" }, label: { show: true, position: "top", color: label.color, fontSize: 10, formatter: (p) => p.value || "" }, data: months.map((m) => inM(exits, m).length) },
+    ] });
+  mc?.on("click", (p) => {
+    const i = p.componentType === "xAxis" ? months.map((m) => monthName(m)).indexOf(p.value) : p.dataIndex;
+    if (i >= 0) { tableState.toMonth = months[i]; list(months[i]); $("#toList", box).scrollIntoView({ behavior: "smooth", block: "nearest" }); }
+  });
+  const top = exD.slice(0, 14).reverse();
+  chart($("#chToDept", box), { tooltip: { trigger: "axis", axisPointer: { type: "shadow" } }, grid: { top: 10, left: 8, right: 24, bottom: 10, containLabel: true },
+    xAxis: { type: "value", minInterval: 1, axisLabel: label }, yAxis: { type: "category", data: top.map(([d]) => deptLabel(d)), axisLabel: label },
+    series: [{ name: t("to.out"), type: "bar", barMaxWidth: 20, itemStyle: { color: "#c4372a" }, label: { show: true, position: "right", color: label.color }, data: top.map(([, n]) => n) }] });
+  const pal = palette();
+  chart($("#chToWhy", box), { color: pal, tooltip: { trigger: "item", formatter: "{b}: {c} ({d}%)" }, legend: { type: "scroll", bottom: 0, textStyle: label },
+    series: [{ type: "pie", radius: ["38%", "68%"], center: ["50%", "44%"], label: { show: false }, data: reasons.slice(0, 9).map(([name, value]) => ({ name, value }))
+      .concat(reasons.length > 9 ? [{ name: L() === "en" ? "Other" : "أخرى", value: reasons.slice(9).reduce((s, [, n]) => s + n, 0) }] : []) }] });
+}
 
 // Expired / soon-to-expire documents for one group (permanent staff or labor).
 function urgentCard(list, title, kind) {
@@ -1774,7 +1970,8 @@ const perfNote = (until, many, en) => (en
 // Department in the message language (departments are stored in Arabic; a few came in English).
 const DEPT_EN = { "الصيانة": "Engineering", "المطبخ الرئيسي": "Main Kitchen", "المكتب الأمامي": "Front Office", "التدبير الفندقي": "Housekeeping", "الأغذية والمشروبات": "Food & Beverage",
   "المالية": "Finance", "المالية والمشتريات": "Finance & Procurement", "المبيعات والتسويق": "Sales & Marketing", "الموارد البشرية": "Human Resources", "الحجوزات": "Reservations",
-  "تقنية المعلومات": "IT", "الإدارة العليا": "Executive Office", "الأمن والسلامة": "Security & Safety", "مغسلة النزلاء": "Guest Laundry", "الستيوارد": "Stewarding" };
+  "تقنية المعلومات": "IT", "الإدارة العليا": "Executive Office", "الأمن والسلامة": "Security & Safety", "مغسلة النزلاء": "Guest Laundry", "الستيوارد": "Stewarding",
+  "مطعم الموظفين": "Staff Dining", "سكن الموظفين": "Staff Housing" };
 const deptIn = (d, en) => {
   d = String(d || "").trim();
   if (en) { const x = DEPT_EN[d] || d; return /[؀-ۿ]/.test(x) ? "" : x; }

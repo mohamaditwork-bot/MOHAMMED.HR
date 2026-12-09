@@ -7,7 +7,7 @@ import { toTrash, restoreFromTrash } from "./trash.js";
 import { renewContractDoc } from "./renewals.js";
 import { createAppraisal, TOKEN_RE } from "./appraisals.js";
 import { CRITERIA_SETS, defaultSetFor } from "../public/js/appraisal-criteria.js";
-import { docApplies } from "../public/js/logic.js";
+import { docApplies, docStatus, deptAr, DEFAULT_SETTINGS } from "../public/js/logic.js";
 
 const XLSX = XLSXns.SSF ? XLSXns : XLSXns.default;
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -70,6 +70,7 @@ const TYPES = [
   { key: "gosi", label: "التأمينات — المشتركين النشطين", test: (names, hdr) => names.some((n) => /المشتركين النشطين/.test(n) && !/غير/.test(n)) || hdr.includes("الاجر الخاضع للاشتراك") },
   { key: "fixes", label: "تصحيحات يدوية", test: (names, hdr) => names.some((n) => n.trim() === "تصحيحات") || (hdr.includes("الإجراء") && hdr.includes("رقم الهوية")) },
   { key: "contracts", label: "العقود (قوى)", test: (_, hdr) => hdr.includes("Contract status") },
+  { key: "attendance", label: "الحضور الشهري (OASYS)", test: (_, hdr, first) => /OASYS|Monthly Attendance/i.test(first) },
   { key: "casual", label: "العمالة المؤقتة (Casual)", test: (_, hdr, first) => /CASUAL LIST/i.test(first) },
   { key: "housing", label: "سكن الموظفين والعمالة", test: (_, hdr, first) => /HOUSING DETAIL/i.test(first) || (hdr.includes("ROOM NO") && hdr.includes("TYPE OF ROOM")) },
   { key: "dependents", label: "مقيم — التابعين", test: (_, hdr) => hdr.includes("صلة القرابة") && hdr.includes("رقم إقامة رب الأسرة") },
@@ -374,6 +375,7 @@ H.casual = async (db, wb) => {
         out.push(`⚠️ ${nm(e)} (${w.iqama}) في ورقة المغادرين بس عنده وثيقة مؤكدة حديثًا — ما انشال`);
         continue;
       }
+      await noteLeaver(db, e.id, w.reason);
       await toTrash(db, "employees", e.id, { name: "استيراد Casual — غادر" });
       await db.query("DELETE FROM employees WHERE id = $1", [e.id]);
       gone++;
@@ -623,6 +625,88 @@ async function removeLeaver(db, map, id, why, out, stat, keep) {
   out.push(`➖ غادر وانشال من النظام (محفوظ في السلة): ${nm(e)} (${id})`);
 }
 
+// ---------- leaving history (dashboard: who joined and left, by month and department) ----------
+const LEAVER_COLS = ["id_no", "name", "kind", "department", "company", "position", "join_date", "last_day", "reason", "source"];
+async function insertLeavers(db, list) {
+  for (let i = 0; i < list.length; i += 200) {
+    const part = list.slice(i, i + 200), vals = [];
+    const rows = part.map((l) => `(${LEAVER_COLS.map((k) => { vals.push(l[k] ?? null); return "$" + vals.length; }).join(",")})`);
+    await db.query(`INSERT INTO leavers (${LEAVER_COLS.join(",")}) VALUES ${rows.join(",")}`, vals);
+  }
+}
+// Someone removed outside the Master file (corrections file, casual list): noted once per stay.
+async function noteLeaver(db, empId, reason) {
+  const e = (await db.query("SELECT id_no, name_ar, name_en, kind, department, company, job_title, join_date FROM employees WHERE id = $1", [empId]))[0];
+  if (!e?.id_no) return;
+  const join = anyDate(e.join_date);
+  if ((await db.query("SELECT 1 FROM leavers WHERE id_no = $1 AND (last_day IS NULL OR last_day >= $2) LIMIT 1", [e.id_no, join || "1900-01-01"])).length) return;
+  await insertLeavers(db, [{ id_no: e.id_no, name: e.name_ar || e.name_en, kind: e.kind, department: deptAr(e.department) || null, company: e.company,
+    position: e.job_title, join_date: join, last_day: new Date().toISOString().slice(0, 10), reason: reason || null, source: "site" }]);
+}
+// The Master file's leaver sheets are the full history: rebuilt on every upload. People still working
+// somewhere in the file (`keep`) are left out; rows typed out of place (a birth date under «Joining»,
+// text under «Last working») have no reliable leaving day and are only counted in the summary.
+async function masterLeavers(db, wb, keep, lastDay) {
+  const today = new Date().toISOString().slice(0, 10);
+  const until = new Date(Date.now() + 400 * 864e5).toISOString().slice(0, 10);
+  const val = (v) => { const s = txt(v); return s && !EMPTY.test(s) ? s : null; };
+  const ldate = (v) => { const d = xdate(typeof v === "string" ? v.replace(/\\/g, "/") : v); return d && d >= "2015-01-01" && d <= until ? d : null; };
+  const joined = (j, last) => (j && j >= "2015-01-01" && (!last || j <= last) ? j : null);
+  const list = [];
+  let unsure = 0;
+  const pl = sheetBy(wb, /permenant leavers|permanent leavers/i);
+  if (pl) for (const g of sheetTable(pl, /^employee id$/i)) {
+    const id = nid(g(/^national id/));
+    const name = val(g(/^arabic name/)) || val(g(/^english name/));
+    if ((!id && !name) || (id && keep.has(id))) continue;
+    const last = ldate(g(/^last working/));
+    if (!last) { unsure++; continue; }
+    list.push({ id_no: id, name, kind: "staff", department: deptAr(val(g(/^department/))) || null, company: null, position: val(g(/^position/)),
+      join_date: joined(xdate(g(/^joining/)), last), last_day: last, reason: val(g(/^notes?$/)) });
+  }
+  const cs = sheetBy(wb, /^casual$/i);
+  if (cs) for (const g of sheetTable(cs, /^iqama id$/i)) {
+    const id = nid(g(/^iqama id$/)), last = lastDay(g);
+    if (!id || !last || keep.has(id)) continue;
+    list.push({ id_no: id, name: val(g(/^name$/)), kind: "labor", department: deptAr(val(g(/^department/))) || null, company: val(g(/^company/)),
+      position: val(g(/^position/)), join_date: joined(xdate(g(/^joining date/)), last), last_day: last, reason: val(g(/^remark/)) });
+  }
+  const cl = sheetBy(wb, /casual leavers/i);
+  if (cl) {
+    const rows = sheetRows(cl);
+    const h = rows.findIndex((r) => r.some((c) => /^name$/i.test(String(c ?? "").trim())));
+    const hdr = (rows[h] || []).map((c) => String(c ?? "").replace(/\s+/g, " ").trim().toLowerCase());
+    const col = (re) => hdr.findIndex((k) => re.test(k));
+    const c = { name: col(/^name$/), dept: col(/^department$/), pos: col(/^position$/), co: col(/^company$/), join: col(/^joining date$/), last: col(/^last working/), rem: col(/^remarks?$/) };
+    for (const r of h < 0 ? [] : rows.slice(h + 1)) {
+      const name = val(r[c.name]);
+      if (!name) continue;
+      const id = r.map(nid).find(Boolean) || null;
+      if (id && keep.has(id)) continue;
+      const rem = val(r[c.rem]), join = xdate(r[c.join]);
+      let last = ldate(r[c.last]);
+      if (!last && rem && /غادر/.test(rem)) last = ldate(rem.match(/\d{1,2}\/\d{1,2}\/\d{4}/)?.[0]);
+      if (!last || (join && join < "2015-01-01")) { unsure++; continue; }
+      list.push({ id_no: id, name, kind: "labor", department: deptAr(val(r[c.dept])) || null, company: val(r[c.co]), position: val(r[c.pos]),
+        join_date: joined(join, last), last_day: last, reason: rem && !/^\d{4}-\d{2}-\d{2}$/.test(rem) ? rem : null });
+    }
+  }
+  // The same leaving written twice (same person, same day) counts once.
+  const seen = new Set();
+  const uniq = list.filter((l) => { const k = `${l.id_no || String(l.name).toLowerCase()}|${l.last_day}`; if (seen.has(k)) return false; seen.add(k); return true; })
+    .map((l) => ({ ...l, source: "master" }));
+  await db.query("DELETE FROM leavers WHERE source = 'master'");
+  // A removal noted by the site is replaced by the file's row; anyone working again is no longer a leaver.
+  const drop = [...new Set([...uniq.map((l) => l.id_no).filter(Boolean), ...keep])];
+  for (let i = 0; i < drop.length; i += 500) {
+    const part = drop.slice(i, i + 500);
+    await db.query(`DELETE FROM leavers WHERE source = 'site' AND id_no IN (${part.map((_, j) => "$" + (j + 1)).join(",")})`, part);
+  }
+  await insertLeavers(db, uniq);
+  const upcoming = uniq.filter((l) => l.last_day > today).length;
+  return `📊 سجل المغادرين: ${uniq.length} (${uniq.filter((l) => l.kind === "staff").length} موظف • ${uniq.filter((l) => l.kind === "labor").length} عامل)${upcoming ? ` • ${upcoming} خروج قادم` : ""}${unsure ? ` • ${unsure} بدون تاريخ خروج واضح ما انحسبوا` : ""}`;
+}
+
 H.master = async (db, wb) => {
   const map = await people(db);
   const out = [], stat = { added: 0, updated: 0, removed: 0, docs: 0 };
@@ -727,6 +811,7 @@ H.master = async (db, wb) => {
     const id = r.map(nid).find(Boolean);
     if (id) await removeLeaver(db, map, id, "عامل مؤقت غادر", out, stat, keep);
   }
+  out.push(await masterLeavers(db, wb, keep, lastDay));
   return {
     summary: `${nActive} موظف • ${nThird} منقولين • ${nCasual} عامل • ${stat.added} جديد • ${stat.updated} محدّث • ${stat.removed} غادروا • ${stat.docs} تاريخ وثيقة`,
     changes: out,
@@ -781,6 +866,7 @@ H.fixes = async (db, wb) => {
     if (act === "إرجاع") {
       if (!/^[12]\d{9}$/.test(id)) { out.push(`❔ ${txt(r["الاسم"]) || id}: رقم الهوية غير صحيح`); continue; }
       await removeLeftIds(db, [id]);
+      await db.query("DELETE FROM leavers WHERE id_no = $1", [id]);
       if (e) { out.push(`↩ ${nm(e)} (${id}) موجود في النظام`); done++; continue; }
       const row = await restoreFromTrash(db, id);
       if (row) {
@@ -818,6 +904,7 @@ H.fixes = async (db, wb) => {
     if (!e) { out.push(`❔ ${txt(r["الاسم"]) || id} (${id}) غير موجود في النظام — «${act}» ما تنفّذ (ارفع ملف التصحيحات آخر شي)`); continue; }
     if (act === "حذف") {
       await addLeftIds(db, [id]);
+      await noteLeaver(db, e.id, why);
       await toTrash(db, "employees", e.id, { name: "تصحيحات" });
       await db.query("DELETE FROM employees WHERE id = $1", [e.id]);
       map.delete(id);
@@ -1055,6 +1142,73 @@ H.gosi_left = async (db, wb) => {
 //   «بدون عقد ساري في قوى» → the Qiwa contracts file shows an active contract
 //   transfer to the hotel («نقل») → in the hotel's Muqeem list AND an active Qiwa contract
 // Anything else (appraisals, insurance, leavers, manual follow-ups) is left for a person to close.
+// OASYS monthly attendance: one row per employee with a code per day (P, X, SL…), for the pay period
+// (e.g. 21/11 → 20/12). Only days up to the report's date are counted — later days come pre-filled from
+// the roster. A new upload of the same period replaces it, unless the stored one is more recent.
+H.attendance = async (db, wb) => {
+  const rows = sheetRows(wb.Sheets[wb.SheetNames[0]]);
+  const head = rows.slice(0, 25).map((r) => r.filter((c) => c !== null).map(String).join(" ")).join("\n");
+  const m = head.match(/From\s*:\s*(\d{1,2}\/\d{1,2}\/\d{4})\s*To\s*:\s*(\d{1,2}\/\d{1,2}\/\d{4})/i);
+  const from = m && xdate(m[1]), to = m && xdate(m[2]);
+  if (!from || !to) throw new Error("ما لقيت فترة الكشف (From … To …) في ملف الحضور");
+  const printed = head.match(/(\d{4}-\d{2}-\d{2})\s+\d{1,2}:\d{2}/)?.[1];
+  const asOf = printed && printed < to ? (printed > from ? printed : from) : to;
+  // The day-number row (21, 22 … 30, 1, 2 … 20): each column gets its date, walking on from «From».
+  const di = rows.findIndex((r) => r.filter((c) => typeof c === "number" && c >= 1 && c <= 31).length >= 20);
+  if (di < 0) throw new Error("ما لقيت صف أيام الشهر في ملف الحضور");
+  const days = [];
+  let cur = Date.parse(from + "T00:00:00Z");
+  rows[di].forEach((c, j) => {
+    if (typeof c !== "number" || c < 1 || c > 31) return;
+    for (let k = 0; k < 31 && new Date(cur).getUTCDate() !== c; k++) cur += 864e5;
+    days.push({ j, date: new Date(cur).toISOString().slice(0, 10) });
+    cur += 864e5;
+  });
+  const counted = days.filter((d) => d.date <= asOf);
+  const list = [];
+  for (const r of rows.slice(di + 1)) {
+    const lead = r.slice(0, days[0].j).filter((c) => c !== null && String(c).trim() !== "");
+    if (lead.length < 2 || !/^\d{1,8}$/.test(String(lead[0]).trim())) continue;
+    const counts = {};
+    for (const d of counted) {
+      const code = String(r[d.j] ?? "").trim().toUpperCase();
+      if (code) counts[code] = (counts[code] || 0) + 1;
+    }
+    list.push({ emp_no: String(lead[0]).trim().padStart(6, "0"), name: txt(lead[1]), department: deptAr(txt(lead[2])) || null, counts });
+  }
+  if (!list.length) throw new Error("ما لقيت موظفين في ملف الحضور");
+  const period = to.slice(0, 7);
+  const prev = (await db.query("SELECT max(as_of) AS d FROM attendance WHERE period = $1", [period]))[0]?.d;
+  const prevD = anyDate(prev);
+  if (prevD && prevD > asOf) return { summary: `ما تغير شي — المسجل لهذي الفترة أحدث (لين ${prevD})`, changes: [] };
+  const emps = await db.query("SELECT id, emp_no, name_ar, name_en FROM employees WHERE emp_no ~ '^[0-9]{6}$'");
+  const byNo = new Map(emps.map((e) => [e.emp_no, e]));
+  await db.query("DELETE FROM attendance WHERE period = $1", [period]);
+  const cols = ["period", "period_from", "period_to", "as_of", "emp_no", "employee_id", "name", "department", "counts"];
+  for (let i = 0; i < list.length; i += 100) {
+    const vals = [];
+    const part = list.slice(i, i + 100).map((a) => {
+      const e = byNo.get(a.emp_no);
+      return `(${[period, from, to, asOf, a.emp_no, e?.id ?? null, e ? nm(e) : a.name, a.department, JSON.stringify(a.counts)].map((v) => { vals.push(v); return "$" + vals.length; }).join(",")})`;
+    });
+    await db.query(`INSERT INTO attendance (${cols.join(",")}) VALUES ${part.join(",")}`, vals);
+  }
+  const sum = (code) => list.reduce((n, a) => n + (a.counts[code] || 0), 0);
+  const who = (code) => list.filter((a) => a.counts[code]).length;
+  const out = [];
+  const top = list.filter((a) => a.counts.X || a.counts.SL).sort((a, b) => (b.counts.X || 0) - (a.counts.X || 0) || (b.counts.SL || 0) - (a.counts.SL || 0));
+  for (const a of top) {
+    const e = byNo.get(a.emp_no);
+    out.push(`${a.counts.X ? "🔴" : "🟠"} ${e ? nm(e) : a.name} (${a.department || "—"}): ${[a.counts.X && `${a.counts.X} غياب`, a.counts.SL && `${a.counts.SL} مرضي`].filter(Boolean).join(" • ")}`);
+  }
+  const lost = list.filter((a) => !byNo.has(a.emp_no));
+  if (lost.length) out.push(`❔ مو مربوطين بالموقع (رقمهم الوظيفي مو مسجل أو غادروا): ${lost.map((a) => `${a.name} (${a.emp_no})`).join("، ")}`);
+  return {
+    summary: `الحضور ${from} → ${to} (محسوب لين ${asOf}) • ${list.length} موظف • غياب ${sum("X")} يوم (${who("X")} موظف) • مرضي ${sum("SL")} يوم (${who("SL")} موظف) • بدون راتب ${sum("UL")} يوم`,
+    changes: out,
+  };
+};
+
 async function closeDone(db) {
   const open = await db.query("SELECT id, category, title, id_no FROM tasks WHERE status = 'open' AND id_no IS NOT NULL");
   if (!open.length) return [];
@@ -1077,6 +1231,12 @@ async function closeDone(db) {
       if (p.qiwa_contract === "✔") why = "عقده ساري في قوى";
     } else if (/نقل/.test(title) && ["followup", "platform"].includes(t.category)) {
       if (p.muqeem === "✔" && p.qiwa_contract === "✔") why = "على كفالة الفندق في مقيم وعقده ساري في قوى";
+    } else if (/^تجديد /.test(title)) {
+      // «تجديد <document>»: done once that document is valid again (not expired, not close to expiry).
+      const doc = label.find((l) => title.slice(6).startsWith(l));
+      const type = doc && FIX_DOCS[doc];
+      const d = type && (await db.query("SELECT doc_type, expiry_date, details FROM documents WHERE employee_id = $1 AND doc_type = $2", [e.id, type]))[0];
+      if (d && docStatus(d, DEFAULT_SETTINGS).status === "ok") why = `${doc} ساري لين ${anyDate(d.expiry_date)}`;
     }
     if (!why) continue;
     await db.query("UPDATE tasks SET status = 'done' WHERE id = $1 AND status = 'open'", [t.id]);

@@ -178,3 +178,70 @@ export function docApplies(emp, docType) {
   const saudi = isSaudi(emp.nationality) || /^1\d{9}$/.test(String(emp.id_no || ""));
   return !saudi;
 }
+
+// ---------- departments, leaving reasons and attendance codes (dashboard statistics) ----------
+// Departments are stored in Arabic; the Master leaver sheets, OASYS and the casual list use English names or short codes.
+const DEPT_MAP = [
+  [/^(fo|front office)$/, "المكتب الأمامي"],
+  [/^(kit|kitchen|main kitchen|f&b management - kitchen)$/, "المطبخ الرئيسي"],
+  [/^(eng|engineering|property maintenance|property operation and maintenance|maintenance)$/, "الصيانة"],
+  [/^(hk|housekeeping)$/, "التدبير الفندقي"],
+  [/^(f&b|f & b|food (and|&) bev[a-z]*|in room dining|ird|outlets?|f&b management - service|f&b service)$/, "الأغذية والمشروبات"],
+  [/^(finance)$/, "المالية"],
+  [/^(finance & procurement|finance and procurement)$/, "المالية والمشتريات"],
+  [/^(reservation|reservations)$/, "الحجوزات"],
+  [/^(sales|sales & marketing|sales and marketing|sales & marketing & revenue)$/, "المبيعات والتسويق"],
+  [/^(hr|human resources|talent & culture|talent and culture)$/, "الموارد البشرية"],
+  [/^(it|its|its - information technology|information technology)$/, "تقنية المعلومات"],
+  [/^(security|security & safety)$/, "الأمن والسلامة"],
+  [/^(laundry|house laundry|guest laundry)$/, "مغسلة النزلاء"],
+  [/^(a&g|a&g management|general|general management|executive office)$/, "الإدارة العليا"],
+  [/^(stewarding|steward)$/, "الستيوارد"],
+  [/^(staff dining)$/, "مطعم الموظفين"],
+  [/^(staff housing)$/, "سكن الموظفين"],
+];
+export function deptAr(d) {
+  const s = String(d ?? "").trim();
+  if (!s) return "";
+  const k = s.toLowerCase().replace(/\s+/g, " ");
+  return DEPT_MAP.find(([re]) => re.test(k))?.[1] || s;
+}
+const REASON_MAP = [
+  [/not under .*spons/, "ليس على كفالة الشركة"],
+  [/work perm/, "رخصة العمل"],
+  [/better offer|got (a )?better/, "عرض أفضل"],
+  [/poor performance|performance|bad work/, "ضعف الأداء"],
+  [/family/, "أسباب عائلية"],
+  [/personal/, "أسباب شخصية"],
+  [/kafala|sponsor/, "مشكلة كفالة"],
+  [/misc\w*duct|disciplin/, "سوء سلوك"],
+  [/study/, "دراسة"],
+  [/absent/, "غياب"],
+  [/hr decision/, "قرار الموارد البشرية"],
+  [/resign/, "استقالة"],
+  [/terminat/, "إنهاء خدمة"],
+  [/end of contract|contract end/, "انتهاء العقد"],
+];
+// Short Arabic reason; unknown text is kept, without dates and bracketed notes.
+export function reasonAr(r) {
+  const s = String(r ?? "").trim();
+  if (!s) return "";
+  const k = s.toLowerCase();
+  return REASON_MAP.find(([re]) => re.test(k))?.[1]
+    || s.replace(/\(.*?\)/g, "").replace(/\d{1,2}\/\d{1,2}\/\d{4}/g, "").replace(/\s+/g, " ").replace(/[\s—-]+$/, "").trim() || s;
+}
+// OASYS monthly attendance codes.
+export const ATT_CODES = {
+  X: { ar: "غياب", en: "Absent" },
+  SL: { ar: "إجازة مرضية", en: "Sick leave" },
+  UL: { ar: "بدون راتب", en: "Unpaid leave" },
+  AL: { ar: "إجازة سنوية", en: "Annual leave" },
+  BT: { ar: "مهمة عمل", en: "Business trip" },
+  EL: { ar: "إجازة اختبارات", en: "Exam leave" },
+  DL: { ar: "إجازة وفاة", en: "Death leave" },
+  P: { ar: "حاضر", en: "Present" },
+  DO: { ar: "راحة أسبوعية", en: "Weekly off" },
+  OW: { ar: "عمل يوم الراحة", en: "Day off working" },
+  OC: { ar: "تعويض راحة", en: "Day off clearing" },
+  PC: { ar: "تعويض عطلة رسمية", en: "Public holiday cleared" },
+};

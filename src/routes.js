@@ -35,7 +35,7 @@ const SECURITY_HEADERS = {
 };
 
 // Dates come back from Postgres as Date objects (or full timestamps): send plain YYYY-MM-DD.
-const DATE_COLS = new Set(["birth_date", "join_date", "start_date", "end_date", "move_date", "issue_date", "expiry_date", "passport_expiry", "due_date", "effective_date"]);
+const DATE_COLS = new Set(["birth_date", "join_date", "start_date", "end_date", "move_date", "issue_date", "expiry_date", "passport_expiry", "due_date", "effective_date", "last_day", "period_from", "period_to", "as_of"]);
 function clean(rows) {
   return rows.map((r) => {
     const o = {};
@@ -369,6 +369,9 @@ async function loadAll(env) {
   out.appraisals = clean(await db.query(
     `SELECT id, employee_id, period, manager_name, manager_title, status, total, grade, decision, decision_note, employee_wish, purpose,
             manager_signed_at, employee_signed_at, hr_name, hr_signed_at, token_mgr, token_emp, expires_at, created_by, created_at FROM appraisals ORDER BY created_at DESC`));
+  // Read-only history for the dashboard, filled by the Master and attendance uploads.
+  out.leavers = clean(await db.query("SELECT id, id_no, name, kind, department, company, position, join_date, last_day, reason, source FROM leavers ORDER BY last_day DESC NULLS LAST, id"));
+  out.attendance = clean(await db.query("SELECT id, period, period_from, period_to, as_of, emp_no, employee_id, name, department, counts FROM attendance ORDER BY period, emp_no"));
   return out;
 }
 
