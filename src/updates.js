@@ -7,6 +7,7 @@ import { toTrash, restoreFromTrash } from "./trash.js";
 import { renewContractDoc } from "./renewals.js";
 import { createAppraisal, TOKEN_RE } from "./appraisals.js";
 import { CRITERIA_SETS, defaultSetFor } from "../public/js/appraisal-criteria.js";
+import { docApplies } from "../public/js/logic.js";
 
 const XLSX = XLSXns.SSF ? XLSXns : XLSXns.default;
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -1049,7 +1050,43 @@ H.gosi_left = async (db, wb) => {
   return { summary: `${list.length} مشترك غير نشط${still ? ` • ⚠️ ${still} للحين في النظام` : " • ✔ ما فيه أحد منهم للحين في النظام"}`, changes: out };
 };
 
+// Open follow-ups that the data now shows are finished are closed after every upload:
+//   «وثيقة بدون تاريخ» → the document now has an expiry date, or no longer applies to the person
+//   «بدون عقد ساري في قوى» → the Qiwa contracts file shows an active contract
+//   transfer to the hotel («نقل») → in the hotel's Muqeem list AND an active Qiwa contract
+// Anything else (appraisals, insurance, leavers, manual follow-ups) is left for a person to close.
+async function closeDone(db) {
+  const open = await db.query("SELECT id, category, title, id_no FROM tasks WHERE status = 'open' AND id_no IS NOT NULL");
+  if (!open.length) return [];
+  const out = [];
+  const label = Object.keys(FIX_DOCS).sort((a, b) => b.length - a.length);
+  for (const t of open) {
+    const e = (await db.query("SELECT id, kind, status, name_ar, name_en, id_no, nationality, platform FROM employees WHERE id_no = $1", [String(t.id_no)]))[0];
+    if (!e || e.status === "left") continue;
+    const p = platformOf(e), title = String(t.title || "");
+    let why = null;
+    if (t.category === "missing_date") {
+      const doc = label.find((l) => title.startsWith(l));
+      const type = doc && FIX_DOCS[doc];
+      if (type) {
+        const d = (await db.query("SELECT expiry_date FROM documents WHERE employee_id = $1 AND doc_type = $2 AND expiry_date IS NOT NULL", [e.id, type]))[0];
+        if (d) why = `${doc} مسجل لين ${anyDate(d.expiry_date)}`;
+        else if (!docApplies(e, type)) why = `${doc} لا ينطبق`;
+      }
+    } else if (title === "بدون عقد ساري في قوى") {
+      if (p.qiwa_contract === "✔") why = "عقده ساري في قوى";
+    } else if (/نقل/.test(title) && ["followup", "platform"].includes(t.category)) {
+      if (p.muqeem === "✔" && p.qiwa_contract === "✔") why = "على كفالة الفندق في مقيم وعقده ساري في قوى";
+    }
+    if (!why) continue;
+    await db.query("UPDATE tasks SET status = 'done' WHERE id = $1 AND status = 'open'", [t.id]);
+    out.push(`✅ ${nm(e)}: ${title} — انقفلت تلقائي (${why})`);
+  }
+  return out;
+}
+
 export async function applyUpdateFile(db, wb, type) {
   const res = await H[type.key](db, wb);
-  return { type: type.key, label: type.label, ...res };
+  const closed = await closeDone(db);
+  return { type: type.key, label: type.label, ...res, changes: [...(res.changes || []), ...closed] };
 }

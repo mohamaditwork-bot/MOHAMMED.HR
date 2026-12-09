@@ -442,11 +442,12 @@ async function users(req, env) {
 }
 
 // ---------- data ----------
-// Contractor labour only (not permanent staff, not transferred «منقولين»), and only rows linked to them.
+// Labour only (contractor labour and the transferred «منقولين» who work here on Ajeer), and only rows linked to them.
 // Anything not tied to a labourer (recruitment, Saudization rules, appraisals, storage...) is left out.
+// A labour editor may still change contractor labour only (see laborScope): the transferred are view-only there.
 const MOVED_CO = /^(منقولين|طرف ثالث)/;
 function laborOnly(data) {
-  const emps = (data.employees || []).filter((e) => e.kind === "labor" && !MOVED_CO.test(String(e.company || "").trim()));
+  const emps = (data.employees || []).filter((e) => e.kind === "labor");
   const ids = new Set(emps.map((e) => e.id)), idNos = new Set(emps.map((e) => String(e.id_no)));
   const out = { employees: emps, attachments: [], appraisals: [], storage: null };
   for (const [t, rows] of Object.entries(data)) {
