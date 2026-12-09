@@ -7,7 +7,7 @@ import {
 import { getDb } from "./db.js";
 import { TABLES, coerce } from "./schema.js";
 import { importWorkbook } from "./importer.js";
-import { detectWorkbook, applyUpdateFile, natAr, addLeftIds } from "./updates.js";
+import { detectWorkbook, applyUpdateFile, natAr, addLeftIds, closeDone } from "./updates.js";
 import { signRoute, appraisalsRoute } from "./appraisals.js";
 import { toTrash, trashRoute } from "./trash.js";
 import { renewContracts, generalManager, RENEW_BASIS } from "./renewals.js";
@@ -371,7 +371,7 @@ async function loadAll(env) {
             manager_signed_at, employee_signed_at, hr_name, hr_signed_at, token_mgr, token_emp, expires_at, created_by, created_at FROM appraisals ORDER BY created_at DESC`));
   // Read-only history for the dashboard, filled by the Master and attendance uploads.
   out.leavers = clean(await db.query("SELECT id, id_no, name, kind, department, company, position, join_date, last_day, reason, source FROM leavers ORDER BY last_day DESC NULLS LAST, id"));
-  out.attendance = clean(await db.query("SELECT id, period, period_from, period_to, as_of, emp_no, employee_id, name, department, counts FROM attendance ORDER BY period, emp_no"));
+  out.attendance = clean(await db.query("SELECT id, period, period_from, period_to, as_of, emp_no, employee_id, name, department, counts, days FROM attendance ORDER BY period, emp_no"));
   return out;
 }
 
@@ -732,10 +732,12 @@ async function cron(req, env) {
     renew = await renewContracts(env, st, { name: "التجديد التلقائي" });
     if (renew.renewed.length) await audit(env, { id: "cron", name: "cron" }, "auto_renew", "documents", null, { renewed: renew.renewed.length, skipped: renew.skipped.length });
   }
+  const closed = await closeDone(await getDb(env));
+  if (closed.length) await audit(env, { id: "cron", name: "cron" }, "close_done", "tasks", null, { closed: closed.length });
   const data = await loadAll(env);
   const out = await sendAlertEmail(env, st, data);
   await audit(env, { id: "cron", name: "cron" }, "send_alerts", null, null, out);
-  return json({ ...out, renewed: renew?.renewed.length ?? 0 });
+  return json({ ...out, renewed: renew?.renewed.length ?? 0, closed: closed.length });
 }
 
 const LR = loginRoutes({ audit, getSettings });
@@ -783,6 +785,14 @@ async function renewNow(req, env) {
   if (!body.dry_run) await audit(env, u, "renew_contracts", "documents", null, { renewed: out.renewed.length, skipped: out.skipped.length });
   return json(out);
 }
+// Close every follow-up the data already shows as done (also runs after uploads and daily).
+async function closeDoneNow(req, env) {
+  const u = await requireUser(env, req, { role: "editor" });
+  if (u instanceof Response) return u;
+  const closed = await closeDone(await getDb(env));
+  await audit(env, u, "close_done", "tasks", null, { closed: closed.length });
+  return json({ closed });
+}
 async function trash(req, env) {
   const u = await requireUser(env, req, { role: req.method === "GET" ? "viewer" : "editor" });
   if (u instanceof Response) return u;
@@ -809,6 +819,7 @@ const ROUTES = {
   "/api/sign": { GET: sign, POST: sign },
   "/api/trash": { GET: trash, POST: trash, DELETE: trash },
   "/api/renew": { POST: renewNow },
+  "/api/closedone": { POST: closeDoneNow },
   "/api/secrets": { PUT: secrets },
 };
 

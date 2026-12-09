@@ -72,7 +72,7 @@ const iso = (v) => (v instanceof Date ? v.toISOString() : v);
 async function byToken(db, tok) {
   if (!tok || !TOKEN_RE.test(tok)) return null;
   const r = await db.query(
-    `SELECT a.*, e.name_ar, e.name_en, e.job_title, e.department, e.join_date, e.emp_no,
+    `SELECT a.*, e.name_ar, e.name_en, e.job_title, e.department, e.join_date, e.emp_no, e.id_no,
             c.issue_date AS contract_start, c.expiry_date AS contract_end
        FROM appraisals a JOIN employees e ON e.id = a.employee_id
        LEFT JOIN documents c ON c.employee_id = a.employee_id AND c.doc_type = 'contract'
@@ -178,9 +178,9 @@ export async function signRoute(req, env, audit) {
   );
   if (!perf) { // regular performance appraisals add nothing to the follow-ups
     await db.query(
-      "INSERT INTO tasks (category, title, person, details, status, source) VALUES ('renewal', $1, $2, $3, 'open', 'appraisal')",
+      "INSERT INTO tasks (category, title, person, id_no, details, status, source) VALUES ('renewal', $1, $2, $4, $3, 'open', 'appraisal')",
       [`تقييم مكتمل — قرار العقد: ${{ renew: "تجديد", renew_conditional: "تجديد مشروط", not_renew: "عدم تجديد" }[a.decision] || a.decision}`, a.name_ar,
-        `النتيجة ${a.total}% — ${a.period || ""} — الموظف ${wish === "renew" ? "يرغب" : "لا يرغب"} بالتجديد`]
+        `النتيجة ${a.total}% — ${a.period || ""} — الموظف ${wish === "renew" ? "يرغب" : "لا يرغب"} بالتجديد`, a.id_no || null]
     );
   }
   await audit(env, { id: "sign", name: `${name} (موظف)` }, "employee_sign", "appraisals", a.id, null);

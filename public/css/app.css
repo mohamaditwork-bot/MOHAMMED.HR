@@ -681,6 +681,7 @@ small.en { display: block; text-align: right; unicode-bidi: isolate; }
 .dash-sec { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 30px 0 12px; padding-top: 18px; border-top: 1px solid var(--line); }
 .dash-sec h2 { margin: 0; font-size: 19px; }
 .dash-sec p { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
+.dash-sec-r { max-width: 100%; min-width: 0; }
 .dash-sec-r select { min-width: 160px; }
 .dash-tabs { margin-bottom: 0; border-bottom: 0; }
 .kpi .v .kpi-txt { font-size: 19px; letter-spacing: 0; }
@@ -688,4 +689,10 @@ small.en { display: block; text-align: right; unicode-bidi: isolate; }
 .io-out { color: var(--red); font-weight: 700; }
 td.att-x { color: var(--red); font-weight: 800; }
 .note-card { margin-bottom: 14px; color: var(--muted); }
+.todo-card { margin-bottom: 16px; }
+.todo-card ul { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 18px; }
+.todo-card li { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 8px 10px; border-radius: 8px; background: var(--bg); border: 1px solid var(--line); }
+.todo-card li:hover { filter: brightness(.97); }
+.todo-card li b { font-size: 1.05rem; }
+.cd-list { margin: 0; padding-inline-start: 18px; line-height: 1.9; max-height: 60vh; overflow: auto; }
 @media print { .dash-tabs, #attPer { display: none; } }
