@@ -73,9 +73,9 @@ const docById = (id) => [...D.documents, ...(D.profileDocs || [])].find((x) => x
 
 // Employees transferred from the hotel's sponsorship to an outside company (handled like contractor labor).
 const isMoved = (e) => /^(منقولين|طرف ثالث)/.test(String(e?.company || ""));
-// Transferred employees (منقولين) are listed with the permanent staff, marked "منقول" — never as contractors.
-// They stay out of the hotel's Saudization count (their sponsor is now another company).
-const groupOf = (e) => (e?.kind !== "labor" || isMoved(e) ? "staff" : "labor");
+// Transferred employees (منقولين) are listed with the labour (they work here on an Ajeer permit), marked "منقول".
+// Their documents are still followed like any employee's, and they stay out of the hotel's Saudization count.
+const groupOf = (e) => (e?.kind === "labor" ? "labor" : "staff");
 const GROUP_LABEL = { staff: "u.staff", labor: "u.labor" };
 const movedTag = (e) => (isMoved(e) ? ` <span class="pill s-info" title="${esc(t("u.moved.t"))}">↪ ${esc(t("u.moved"))}</span>` : "");
 const empName = (e) => (e ? (L() === "en" && e.name_en ? e.name_en : e.name_ar) : "");
@@ -758,7 +758,7 @@ function peoplePage(kind, group = kind) {
     ]
     : [
       { k: "emp_no", label: f("emp_no"), num: true },
-      { k: "name", label: f("name"), get: (e) => empName(e), render: (e) => `<b>${esc(empName(e))}</b>` },
+      { k: "name", label: f("name"), get: (e) => empName(e), render: (e) => `<b>${esc(empName(e))}</b>${movedTag(e)}` },
       { k: "docs", label: t("pp.docs"), get: (e) => issues(e).map(issueText).join(" • ") || t("pp.allok"), render: docCell, wrap: true },
       { k: "id_no", label: f("id_no"), num: true },
       { k: "company", label: f("company") },
