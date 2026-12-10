@@ -485,11 +485,23 @@ tbody tr:hover .row-acts { opacity: 1; }
 .msg-row.user { justify-content: flex-end; }
 .msg-row .bubble { max-width: min(820px, 88%); border-radius: 16px; padding: 12px 16px; line-height: 1.85; }
 .bubble.user { background: #23234f; color: #fff; border-end-end-radius: 4px; white-space: pre-wrap; }
-.bubble.ai { background: var(--surface-2); border: 1px solid var(--line); border-start-start-radius: 4px; }
+.bubble.ai { background: var(--surface-2); border: 1px solid var(--line); border-start-start-radius: 4px; white-space: normal; }
 .bubble .md h1, .bubble .md h2, .bubble .md h3 { font-size: 15.5px; margin: 10px 0 6px; color: var(--accent, #23234f); }
 .bubble .md ul, .bubble .md ol { margin: 6px 0; padding-inline-start: 20px; }
-.bubble .md table { border-collapse: collapse; margin: 8px 0; font-size: 13px; }
-.bubble .md th, .bubble .md td { border: 1px solid var(--line); padding: 4px 8px; }
+.md p, .ai-box p { margin: 0 0 8px; }
+.md ul, .ai-box ul { margin: 4px 0 10px; padding-inline-start: 22px; }
+.md li, .ai-box li { margin: 2px 0; }
+.md h3, .ai-box h3 { margin: 12px 0 6px; }
+.md > :first-child, .ai-box > :first-child { margin-top: 0; }
+.md-tbl { overflow-x: auto; margin: 8px 0 12px; white-space: normal; border: 1px solid var(--line); border-radius: 10px; }
+.md-tbl table { border-collapse: collapse; width: 100%; font-size: 13px; }
+.md-tbl th, .md-tbl td { border-bottom: 1px solid var(--line); border-inline-start: 1px solid var(--line); padding: 7px 10px; white-space: normal; overflow-wrap: normal; text-align: start; vertical-align: top; min-width: 70px; }
+.md-tbl th:first-child, .md-tbl td:first-child { border-inline-start: 0; }
+.md-tbl tbody tr:last-child td { border-bottom: 0; }
+.md-tbl th { position: static; cursor: auto; user-select: text; background: var(--surface-2); color: var(--text); font-size: 12.5px; }
+.md-tbl tbody tr:hover { background: none; }
+.report-doc .md-tbl, .report-doc .md-tbl th, .report-doc .md-tbl td { border-color: #d9dce6; }
+.report-doc .md-tbl th { background: #f2f3f8; color: #111; }
 .b-acts { display: flex; gap: 12px; margin-top: 8px; padding-top: 6px; border-top: 1px dashed var(--line); }
 .link { background: none; border: 0; color: var(--muted); cursor: pointer; font-size: 12.5px; padding: 0; }
 .link:hover { color: var(--text); }

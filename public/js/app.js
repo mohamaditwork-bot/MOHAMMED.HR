@@ -1278,12 +1278,38 @@ function urgentCard(list, title, kind) {
 }
 
 // ================= AI helpers =================
+// Tiny Markdown renderer for AI answers: headings, bold, bullets, paragraphs and tables.
+// Emits no raw newlines, so it renders the same inside pre-wrap bubbles and in print.
 function md(s) {
-  // tiny markdown: headings, bold, bullets
-  return esc(s)
-    .replace(/^### (.*)$/gm, "<h3>$1</h3>").replace(/^## (.*)$/gm, "<h3>$1</h3>").replace(/^# (.*)$/gm, "<h3>$1</h3>")
-    .replace(/\*\*(.+?)\*\*/g, "<b>$1</b>")
-    .replace(/^\s*[-*] (.*)$/gm, "• $1");
+  const inline = (x) => esc(x).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+  const isRow = (l) => /^\s*\|.*\|\s*$/.test(l);
+  const isSep = (l) => /^\s*\|?(\s*:?-+:?\s*\|)+\s*(:?-+:?\s*)?\|?\s*$/.test(l);
+  const cells = (l) => l.trim().replace(/^\||\|$/g, "").split("|").map((c) => inline(c.trim()));
+  const lines = String(s ?? "").replace(/\r\n?/g, "\n").split("\n");
+  const out = [];
+  let para = [], items = [];
+  const flush = () => {
+    if (para.length) out.push(`<p>${para.join("<br>")}</p>`);
+    if (items.length) out.push(`<ul>${items.map((x) => `<li>${x}</li>`).join("")}</ul>`);
+    para = []; items = [];
+  };
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    let m;
+    if (isRow(l) && isSep(lines[i + 1] || "")) {
+      flush();
+      const head = cells(l);
+      const rows = [];
+      for (i += 2; i < lines.length && isRow(lines[i]); i++) rows.push(cells(lines[i]));
+      i--;
+      out.push(`<div class="md-tbl"><table><thead><tr>${head.map((c) => `<th>${c}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${head.map((_, j) => `<td>${r[j] ?? ""}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);
+    } else if ((m = l.match(/^\s*#{1,6}\s+(.*)$/))) { flush(); out.push(`<h3>${inline(m[1])}</h3>`); }
+    else if ((m = l.match(/^\s*[-*•]\s+(.*)$/))) { if (para.length) flush(); items.push(inline(m[1])); }
+    else if (!l.trim()) flush();
+    else { if (items.length) flush(); para.push(inline(l.trim())); }
+  }
+  flush();
+  return out.join("");
 }
 
 async function aiPanel(box, mode, title, extra = {}) {
