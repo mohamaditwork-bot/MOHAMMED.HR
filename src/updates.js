@@ -306,6 +306,7 @@ H.casual = async (db, wb) => {
     const hdr = hi >= 0 ? all[hi].map((c) => String(c ?? "").trim().toLowerCase()) : null;
     const col = (re) => (hdr ? hdr.findIndex((h) => re.test(h)) : -1);
     const cJoin = col(/^joining date$/), cAjeer = col(/^ajeer (last |expiry )?date$/), cReason = col(/^reason$/);
+    const cNat = col(/^nationality$/), cComp = col(/^company$/);
     const cName = col(/^name$/) >= 0 ? col(/^name$/) : 1;
     const cDept = col(/^department$/) >= 0 ? col(/^department$/) : cName + 1;
     const cPos = col(/^position$/) >= 0 ? col(/^position$/) : cName + 2;
@@ -318,8 +319,9 @@ H.casual = async (db, wb) => {
       const iqama = r.map(idOf).find((x) => x && x.startsWith("2"));
       const dates = r.filter((c) => typeof c === "string" && ISO.test(c));
       const ni = cells.findIndex((c) => c && NAT.test(c) && !/\d/.test(c));
-      const nationality = ni >= 0 ? cells[ni] : null;
-      const company = ni >= 0 ? cells.slice(ni + 1).find((c) => c && !/\d/.test(c) && !/^(yes|no)$/i.test(c)) : null;
+      // By header when the list has one (a misspelt nationality must not lose the company); else guessed by position.
+      const nationality = cNat >= 0 ? txt(r[cNat]) || null : ni >= 0 ? cells[ni] : null;
+      const company = cComp >= 0 ? txt(r[cComp]) || null : ni >= 0 ? cells.slice(ni + 1).find((c) => c && !/\d/.test(c) && !/^(yes|no)$/i.test(c)) : null;
       const mobile = r.map(txt).find((c) => c && /^5\d{8}/.test(c.replace(/\D/g, "")) && c.replace(/\D/g, "").length === 9);
       const jd = cJoin >= 0 ? cdate(r[cJoin], true) : { d: dates[0] || null };
       const ad = cAjeer >= 0 ? cdate(r[cAjeer]).d : dates[1] || null;
@@ -327,8 +329,13 @@ H.casual = async (db, wb) => {
     }
     return out;
   };
-  const active = parse(wb.Sheets[wb.SheetNames[0]], false);
-  const left = wb.SheetNames[1] ? parse(wb.Sheets[wb.SheetNames[1]], true) : [];
+  // Sheets by name: the leavers sheet («Levers» / «Leavers» / «Left»; the second sheet in the old two-sheet file),
+  // the first sheet plus any «Third Party Staff» sheet are people on the job.
+  const names = wb.SheetNames;
+  const leftSheet = names.find((n) => /lea?vers?|left/i.test(n)) ?? (names.length === 2 ? names[1] : null);
+  const workSheets = names.filter((n, i) => n !== leftSheet && (i === 0 || /third\s*part/i.test(n)));
+  const active = workSheets.flatMap((n) => parse(wb.Sheets[n], false));
+  const left = leftSheet ? parse(wb.Sheets[leftSheet], true) : [];
   const out = [];
   let added = 0, updated = 0, gone = 0;
   for (const w of active) {
