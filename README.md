@@ -24,7 +24,7 @@
 4. من **الإعدادات** أضف إيميلات التنبيه وجرّب «أرسل التنبيه الآن». التنبيه اليومي يعمل تلقائيًا 7 صباحًا بتوقيت السعودية (`vercel.json → crons`).
 
 ## البنية
-- `public/` — الواجهة (`index.html` الدخول، `app.html` المنصة، `js/app.js`، `js/i18n.js` اللغات، `js/logic.js` قواعد العمل المشتركة، `css/app.css`، `vendor/` ECharts وSheetJS).
+- `public/` — الواجهة (`index.html` الدخول، `app.html` المنصة، `js/app.js`، `js/i18n.js` اللغات، `js/logic.js` قواعد العمل المشتركة، `css/app.css`، `vendor/` ECharts وSheetJS وhtml2canvas (ملفات PDF للتقييمات)).
 - `api/handler.js` — دالة Vercel لكل `/api/*`.
 - `src/routes.js` — الـ API (دخول، جداول CRUD، استيراد، إعدادات، ذكاء، تنبيهات، سجل).
 - `src/schema.js` — الجداول والأعمدة المسموح تعديلها. `src/db.js` — Postgres (Neon) أو PGlite للتجربة المحلية.

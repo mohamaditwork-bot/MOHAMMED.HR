@@ -2562,6 +2562,96 @@ function newAppraisal(empId, pre = {}) {
   };
 }
 
+// Every appraisal a manager has filled → one PDF per employee (the same document as 🖨), in one ZIP:
+// «تجديد العقود/<القسم>/<الاسم - الرقم>.pdf» and «التقييم العادي/…», plus a CSV summary of all appraisals
+// (including those still waiting for the manager, which get no PDF). Runs in the browser only.
+async function appraisalsZip() {
+  const en = L() === "en";
+  const all = (D.appraisals || []).filter((a) => EMP.has(a.employee_id));
+  const filled = (a) => a.status === "employee" || a.status === "completed";
+  const ready = all.filter(filled);
+  if (!ready.length) return toast(t("zip.none"), "warn");
+  const perfOf = (a) => a.purpose === "performance";
+  const nm = (e) => (en ? e.name_en || e.name_ar : e.name_ar || e.name_en) || "";
+  const X = await import("./bulk-export.js");
+  const dirOf = (a) => X.safeName(t(perfOf(a) ? "apr.k.perf" : "apr.k.renewal"));
+  const deptOf = (e) => X.safeName(e.department, t("zip.nodept"));
+  const baseOf = (e) => X.safeName([nm(e), e.emp_no].filter(Boolean).join(" - "), "AP");
+  const sortKey = (a) => { const e = EMP.get(a.employee_id); return `${perfOf(a) ? 1 : 0}|${deptOf(e)}|${nm(e)}|${String(a.id).padStart(8, "0")}`; };
+  all.sort((x, y) => sortKey(x).localeCompare(sortKey(y), "ar"));
+  // One file per appraisal; when an employee has more than one of the same kind, the AP number tells them apart.
+  const key = (a) => { const e = EMP.get(a.employee_id); return `${dirOf(a)}/${deptOf(e)}/${baseOf(e)}`; };
+  const seen = {};
+  for (const a of all.filter(filled)) seen[key(a)] = (seen[key(a)] || 0) + 1;
+  const pathOf = (a) => `${key(a)}${seen[key(a)] > 1 ? ` (AP-${a.id})` : ""}.pdf`;
+  const nRen = ready.filter((a) => !perfOf(a)).length, nPerf = ready.length - nRen, nWait = all.length - ready.length;
+
+  const m = modal(`<header><h3>⬇️ ${esc(t("zip.title"))}</h3><button class="x" data-close>×</button></header>
+    <div class="body">
+      <p id="zMsg">${esc(t("zip.intro").replace("{n}", ready.length).replace("{r}", nRen).replace("{p}", nPerf))}${nWait ? `<br><span class="muted">${esc(t("zip.wait").replace("{n}", nWait))}</span>` : ""}</p>
+      <div class="muted small" dir="auto">📁 ${esc(t("apr.k.renewal"))} / ${esc(f("department"))} / ${esc(t("zip.tree.name"))}.pdf<br>📁 ${esc(t("apr.k.perf"))} / ${esc(f("department"))} / ${esc(t("zip.tree.name"))}.pdf<br>📄 ${esc(t("zip.summary"))}.csv</div>
+      <div class="zip-prog" hidden id="zBarW"><i id="zBar"></i></div>
+      <div class="small muted" id="zCur"></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" id="zGo">⬇️ ${esc(t("zip.start"))}</button><button class="btn ghost" id="zX" data-close>${esc(t("cancel"))}</button></div>
+    </div>`);
+  const $m = (s) => $(s, m.root);
+  $m("#zGo").onclick = async () => {
+    $m("#zGo").remove();
+    $m("#zBarW").hidden = false;
+    $m("#zMsg").textContent = t("zip.working");
+    const host = document.createElement("div");
+    host.className = "pdf-host pdf-shot";
+    host.dir = "rtl"; host.lang = "ar";
+    host.setAttribute("aria-hidden", "true");
+    document.body.appendChild(host);
+    const files = [], status = new Map();
+    const list = all.filter(filled);
+    try {
+      for (let i = 0; i < list.length; i++) {
+        if (!m.root.isConnected) break; // closed → cancelled
+        const a = list[i], e = EMP.get(a.employee_id);
+        $m("#zCur").textContent = `${i + 1} / ${list.length} — ${nm(e)}`;
+        $m("#zBar").style.width = `${Math.round((i / list.length) * 100)}%`;
+        try {
+          const v = await api("/api/appraisals?id=" + a.id);
+          host.innerHTML = renderDoc({ ...v, id: a.id });
+          await Promise.all([...host.querySelectorAll("img")].map((im) => (im.complete ? null : im.decode().catch(() => null))));
+          const pdf = await X.elementToPdf(host, { title: `${nm(e)} — AP-${a.id}`, footer: `AP-${a.id}${e.emp_no ? `  -  ID ${e.emp_no}` : ""}` });
+          files.push({ name: pathOf(a), data: pdf });
+          status.set(a.id, "ok");
+        } catch (err) {
+          console.error("appraisal pdf", a.id, err);
+          status.set(a.id, "err");
+        }
+      }
+    } finally {
+      host.remove();
+    }
+    if (!m.root.isConnected) return toast(t("zip.cancelled"), "warn");
+    const yes = t("zip.in"), no = (s) => (s === "err" ? t("zip.out.err") : t("zip.out.mgr"));
+    const rows = [t("zip.cols").split("|")];
+    for (const a of all) {
+      const e = EMP.get(a.employee_id), s = status.get(a.id);
+      rows.push([nm(e), e.emp_no || "", e.department || "", t(perfOf(a) ? "apr.k.perf" : "apr.k.renewal"), bil(APR_STATUS, a.status),
+        a.total ?? "", bil(GRADES, a.grade) === "—" ? "" : bil(GRADES, a.grade), a.decision ? bil(DECISIONS, a.decision) : "", a.period || "", `AP-${a.id}`,
+        s === "ok" ? yes : no(s), s === "ok" ? pathOf(a) : ""]);
+    }
+    files.push({ name: `${X.safeName(t("zip.summary"))}.csv`, data: X.csv(rows) });
+    const blob = X.zipStore(files);
+    const fname = `appraisals-${new Date().toISOString().slice(0, 10)}.zip`; // ASCII: some browsers drop non-Latin download names
+    const failed = list.filter((a) => status.get(a.id) === "err");
+    $m("#zBar").style.width = "100%";
+    $m("#zCur").textContent = "";
+    $m("#zMsg").innerHTML = `✅ ${esc(t("zip.done").replace("{n}", files.length - 1))} <span class="muted">(${(blob.size / 1048576).toFixed(1)} MB)</span>${failed.length ? `<br><span style="color:#d64545">${esc(t("zip.failed"))}: ${failed.map((a) => esc(nm(EMP.get(a.employee_id)))).join("، ")}</span>` : ""}`;
+    const again = document.createElement("button");
+    again.className = "btn"; again.textContent = "⬇️ " + t("zip.again");
+    again.onclick = () => X.saveBlob(blob, fname);
+    $m("#zBarW").after(again);
+    $m("#zX").textContent = t("close");
+    X.saveBlob(blob, fname);
+  };
+}
+
 PAGES.appraisals = () => {
   const kind = tableState.aprKind || "renewal";
   const every = (D.appraisals || []).filter((a) => EMP.has(a.employee_id));
@@ -2569,7 +2659,7 @@ PAGES.appraisals = () => {
   const tab = tableState.aprTab || "all";
   const rows = all.filter((a) => tab === "all" || (tab === "open" ? a.status !== "completed" : a.status === "completed"));
   const n = (fn) => all.filter(fn).length;
-  $("#view").innerHTML = `${head(t("p.appraisals"), t("apr.desc"), `${canEdit() ? `<button class="btn" id="addApr">+ ${esc(t("apr.new"))}</button>` : ""}<button class="btn ghost" data-act="print">${esc(t("print"))}</button>`)}
+  $("#view").innerHTML = `${head(t("p.appraisals"), t("apr.desc"), `${canEdit() ? `<button class="btn" id="addApr">+ ${esc(t("apr.new"))}</button><button class="btn ghost" id="aprZip" title="${esc(t("zip.btn.t"))}">⬇️ ${esc(t("zip.btn"))}</button>` : ""}<button class="btn ghost" data-act="print">${esc(t("print"))}</button>`)}
     <div class="tabs apr-kind no-print">${[["renewal", "🔁 " + t("apr.k.renewal"), every.filter((a) => a.purpose !== "performance").length], ["performance", "📋 " + t("apr.k.perf"), every.filter((a) => a.purpose === "performance").length]]
       .map(([k, l, c]) => `<button data-akind="${k}" class="${kind === k ? "on" : ""}">${esc(l)} <span class="muted">(${c})</span></button>`).join("")}</div>
     <div class="grid kpis">${kind === "performance" ? (() => {
@@ -2591,6 +2681,7 @@ PAGES.appraisals = () => {
     <div class="tabs no-print">${["all", "open", "done"].map((k) => `<button data-t="${k}" class="${tab === k ? "on" : ""}">${esc(t("apr.t." + k))}</button>`).join("")}</div>
     <div class="card">${aprTable(rows)}</div>`;
   $("#addApr")?.addEventListener("click", () => newAppraisal(""));
+  $("#aprZip")?.addEventListener("click", () => appraisalsZip().catch((e) => toast(e.message, true)));
   $("#mgrMail")?.addEventListener("click", () => managerMail(kind));
   $("#empMsg")?.addEventListener("click", () => employeeMessages(kind));
   $$("[data-t]").forEach((b) => b.addEventListener("click", () => { tableState.aprTab = b.dataset.t; route(); }));
