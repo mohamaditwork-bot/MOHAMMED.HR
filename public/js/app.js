@@ -2562,13 +2562,14 @@ function newAppraisal(empId, pre = {}) {
   };
 }
 
-// Every appraisal a manager has filled → one PDF per employee (the same document as 🖨), in one ZIP:
+// Every finished appraisal approved by HR → one PDF per employee (the same document as 🖨), in one ZIP:
 // «تجديد العقود/<القسم>/<الاسم - الرقم>.pdf» and «التقييم العادي/…», plus a CSV summary of all appraisals
-// (including those still waiting for the manager, which get no PDF). Runs in the browser only.
+// (including the ones not finished or not approved yet, which get no PDF). Runs in the browser only.
 async function appraisalsZip() {
   const en = L() === "en";
   const all = (D.appraisals || []).filter((a) => EMP.has(a.employee_id));
-  const filled = (a) => a.status === "employee" || a.status === "completed";
+  // Only finished (manager + employee where needed) and approved by HR — nothing half-done goes into a personnel file.
+  const filled = (a) => a.status === "completed" && !!a.hr_signed_at;
   const ready = all.filter(filled);
   if (!ready.length) return toast(t("zip.none"), "warn");
   const perfOf = (a) => a.purpose === "performance";
@@ -2628,13 +2629,14 @@ async function appraisalsZip() {
       host.remove();
     }
     if (!m.root.isConnected) return toast(t("zip.cancelled"), "warn");
-    const yes = t("zip.in"), no = (s) => (s === "err" ? t("zip.out.err") : t("zip.out.mgr"));
+    const yes = t("zip.in");
+    const no = (a, s) => t(s === "err" ? "zip.out.err" : a.status === "manager" ? "zip.out.mgr" : a.status === "employee" ? "zip.out.emp" : "zip.out.hr");
     const rows = [t("zip.cols").split("|")];
     for (const a of all) {
       const e = EMP.get(a.employee_id), s = status.get(a.id);
       rows.push([nm(e), e.emp_no || "", e.department || "", t(perfOf(a) ? "apr.k.perf" : "apr.k.renewal"), bil(APR_STATUS, a.status),
         a.total ?? "", bil(GRADES, a.grade) === "—" ? "" : bil(GRADES, a.grade), a.decision ? bil(DECISIONS, a.decision) : "", a.period || "", `AP-${a.id}`,
-        s === "ok" ? yes : no(s), s === "ok" ? pathOf(a) : ""]);
+        s === "ok" ? yes : no(a, s), s === "ok" ? pathOf(a) : ""]);
     }
     files.push({ name: `${X.safeName(t("zip.summary"))}.csv`, data: X.csv(rows) });
     const blob = X.zipStore(files);
