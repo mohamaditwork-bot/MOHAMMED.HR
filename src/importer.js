@@ -2,6 +2,7 @@
 // Matching is by column name, and re-importing updates records (by ID number)
 // instead of creating duplicates.
 import { parseWorkbook } from "./parse.js";
+import { platformVerdict } from "../public/js/logic.js";
 
 // Column header (Arabic, as in the workbook) -> employee field
 const EMP_MAP = {
@@ -160,20 +161,33 @@ export async function importWorkbook(db, buf) {
     }
   }
 
-  // 4) platform matching (Qiwa / GOSI / Muqeem / work permit) stored on the employee
+  // 4) platform matching (Qiwa / GOSI / Muqeem / work permit) stored on the employee. The sheet's marks replace
+  // the stored ones; what was added in the site (exemptions, housing aliases, contract status) is kept, and the
+  // result + note are worked out from the marks so they always agree with them.
   if (byName["مطابقة المنصات"]) {
     for (const o of rowObjects(byName["مطابقة المنصات"])) {
-      const empId = idMap.get(normId(o["رقم الهوية / الإقامة"]));
+      const idNo = normId(o["رقم الهوية / الإقامة"]);
+      const empId = idMap.get(idNo);
       if (!empId) continue;
+      const cur = (await db.query("SELECT kind, nationality, platform FROM employees WHERE id = $1", [empId]))[0] || {};
+      const old = (typeof cur.platform === "string" ? JSON.parse(cur.platform || "{}") : cur.platform) || {};
       const p = {
+        ...old,
         qiwa_staff: asText(o["قوى - موظفي المنشأة"]),
         qiwa_contract: asText(o["قوى - عقد ساري"]),
         gosi: asText(o["التأمينات"]),
         muqeem: asText(o["مقيم"]),
         work_permit: asText(o["رخصة العمل"]),
-        result: asText(o["النتيجة"]),
-        note: asText(o["الملاحظة"]),
       };
+      if (p.qiwa_contract !== "✖" || p.qiwa_contract_status === "ساري") delete p.qiwa_contract_status;
+      if (!cur.kind || cur.kind === "staff") {
+        const v = platformVerdict(p, { id_no: idNo, nationality: cur.nationality });
+        p.result = v.result;
+        if (v.note) p.note = v.note; else delete p.note;
+      } else {
+        p.result = asText(o["النتيجة"]);
+        p.note = asText(o["الملاحظة"]);
+      }
       await db.query("UPDATE employees SET platform = $1 WHERE id = $2", [JSON.stringify(p), empId]);
       stats.platform++;
     }

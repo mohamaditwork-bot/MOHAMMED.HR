@@ -180,6 +180,24 @@ export function docApplies(emp, docType) {
   return !saudi;
 }
 
+// Platform matching result, always taken from the marks so it never goes stale after an update file:
+// any ✖ (or an unconfirmed work permit) needs review and the note says what is wrong; Qiwa (establishment +
+// contract) and GOSI must be checked for everyone; Muqeem and the work permit count only for those who need them.
+const PLAT_CORE = [["qiwa_staff", "قوى - موظفي المنشأة"], ["qiwa_contract", "قوى - عقد ساري"], ["gosi", "التأمينات"]];
+export function platformVerdict(p, emp) {
+  p = p || {};
+  const who = { ...(emp || {}), platform: p };
+  const issues = [];
+  if (p.qiwa_staff === "✖") issues.push("غير ظاهر في موظفي المنشأة بقوى");
+  if (p.qiwa_contract === "✖") issues.push(`لا يوجد عقد ساري في قوى${p.qiwa_contract_status ? ` (${p.qiwa_contract_status})` : ""}`);
+  if (p.gosi === "✖") issues.push("غير مسجل في التأمينات");
+  if (p.muqeem === "✖" && docApplies(who, "iqama") && docApplies(who, "muqeem")) issues.push("غير موجود في مقيم على المنشأة");
+  if ((p.work_permit === "✖" || p.work_permit === "؟") && docApplies(who, "work_permit")) issues.push(p.work_permit === "✖" ? "لا توجد رخصة عمل سارية" : "رخصة العمل غير مؤكدة");
+  const unchecked = PLAT_CORE.filter(([k]) => !p[k] || p[k] === "؟").map(([, l]) => l);
+  if (unchecked.length) issues.push(`ما انفحص بعد: ${unchecked.join("، ")}`);
+  return issues.length ? { result: "يحتاج مراجعة", note: issues.join("، ") } : { result: "مطابق", note: null };
+}
+
 // ---------- departments, leaving reasons and attendance codes (dashboard statistics) ----------
 // Departments are stored in Arabic; the Master leaver sheets, OASYS and the casual list use English names or short codes.
 const DEPT_MAP = [

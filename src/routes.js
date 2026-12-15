@@ -17,7 +17,7 @@ import { loginRoutes, rateLimited } from "./login.js";
 import { verifyTotp } from "./totp.js";
 import { askClaude, aiConfigured, aiProvider, buildContext } from "./ai.js";
 import { sendAlertEmail, emailConfigured } from "./alerts.js";
-import { DEFAULT_SETTINGS } from "../public/js/logic.js";
+import { DEFAULT_SETTINGS, platformVerdict } from "../public/js/logic.js";
 
 const MAX_UPLOAD = 4 * 1024 * 1024;
 const ID_RE = /^\d{5,15}$/;
@@ -355,6 +355,25 @@ export async function getSettings(env) {
       s = { ...s, settings_rev: 17 };
       await env.HR.put("settings", JSON.stringify(s));
     } catch (e) { console.error("rev 17 update failed", e); }
+  }
+  // rev 18 (owner request): the platform matching result + note are worked out from the marks (update files used
+  // to change the marks only, so a result could stay «مطابق» after a contract ended, or keep a note that no longer
+  // applied). Recompute them once for every current staff member; later uploads keep them in step.
+  if ((s.settings_rev || 0) < 18) {
+    try {
+      const db = await getDb(env);
+      const rows = await db.query("SELECT id, id_no, nationality, platform FROM employees WHERE kind = 'staff' AND status <> 'left' AND platform IS NOT NULL");
+      for (const r of rows) {
+        const p = (typeof r.platform === "string" ? JSON.parse(r.platform || "{}") : r.platform) || {};
+        const v = platformVerdict(p, r);
+        if (p.result === v.result && (p.note || null) === v.note) continue;
+        const np = { ...p, result: v.result };
+        if (v.note) np.note = v.note; else delete np.note;
+        await db.query("UPDATE employees SET platform = $1 WHERE id = $2", [JSON.stringify(np), r.id]);
+      }
+      s = { ...s, settings_rev: 18 };
+      await env.HR.put("settings", JSON.stringify(s));
+    } catch (e) { console.error("rev 18 update failed", e); }
   }
   return { ...DEFAULT_SETTINGS, ...s };
 }
