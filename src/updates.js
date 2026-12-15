@@ -71,11 +71,11 @@ const TYPES = [
   { key: "fixes", label: "تصحيحات يدوية", test: (names, hdr) => names.some((n) => n.trim() === "تصحيحات") || (hdr.includes("الإجراء") && hdr.includes("رقم الهوية")) },
   { key: "contracts", label: "العقود (قوى)", test: (_, hdr) => hdr.includes("Contract status") },
   { key: "attendance", label: "الحضور الشهري (OASYS)", test: (_, hdr, first) => /OASYS|Monthly Attendance/i.test(first) },
-  { key: "casual", label: "العمالة المؤقتة (Casual)", test: (_, hdr, first) => /CASUAL LIST/i.test(first) },
+  { key: "casual", label: "العمالة المؤقتة (Casual)", test: (_, hdr, first) => /CASUAL (STAFF )?LIST/i.test(first) }, // «… CASUAL STAFF LIST» since 15/12
   { key: "housing", label: "سكن الموظفين والعمالة", test: (_, hdr, first) => /HOUSING DETAIL/i.test(first) || (hdr.includes("ROOM NO") && hdr.includes("TYPE OF ROOM")) },
   { key: "dependents", label: "مقيم — التابعين", test: (_, hdr) => hdr.includes("صلة القرابة") && hdr.includes("رقم إقامة رب الأسرة") },
   { key: "residents", label: "مقيم — المقيمين النشطين", test: (_, hdr) => hdr.includes("تاريخ انتهاء الجواز") && hdr.includes("تاريخ انتهاء الاقامة") },
-  { key: "exitreentry", label: "تأشيرات الخروج والعودة", test: (_, hdr) => hdr.includes("مدة التأشيرة") && hdr.includes("نوع التأشيرة") },
+  { key: "exitreentry", label: "تأشيرات الخروج والعودة", test: (_, hdr) => hdr.some((h) => h.startsWith("مدة التأشيرة")) && hdr.includes("نوع التأشيرة") }, // issued and extended
   { key: "renewals", label: "الإقامات المجددة", test: (_, hdr) => hdr.includes("مدة التجديد") },
   { key: "professions", label: "تغيير المهن", test: (_, hdr) => hdr.includes("المهنة الجديدة") },
   { key: "finalexit", label: "تأشيرات الخروج النهائي", test: (_, hdr) => hdr.includes("السفر قبل تاريخ بالميلادي") },
@@ -475,7 +475,11 @@ H.professions = async (db, wb) => {
   const map = await people(db);
   const out = [];
   const norm = (s) => String(s || "").replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/\s+/g, " ").trim();
-  for (const r of rows) {
+  // One person can change twice (e.g. cook → a step in between → kitchen worker): only their latest change counts.
+  const at = (r) => { const v = r["تاريخ العملية"], t = Date.parse(String(v ?? "")); return Number.isFinite(t) ? t : Date.parse(anyDate(v) || "") || 0; };
+  const latest = new Map();
+  for (const r of rows) { const k = idOf(r["رقم الإقامة"]); if (k && (!latest.has(k) || at(r) >= at(latest.get(k)))) latest.set(k, r); }
+  for (const r of latest.values()) {
     const e = map.get(idOf(r["رقم الإقامة"]));
     const nw = txt(r["المهنة الجديدة"]);
     if (!e || !nw || norm(nw) === norm(e.iqama_job)) continue;
@@ -838,6 +842,8 @@ H.master = async (db, wb) => {
 //   تأمين          → medical insurance class of the employee (القيمة = A / B / C …)
 //   تجديد العقد    → renew the contract for a year now (only when it ends within 120 days — safe to upload twice)
 //   تقييم وتجديد   → start an appraisal + renewal for the manager in «القيمة» (الحقل = manager's title); skipped if one is open
+//   تقييم جديد     → a new appraisal in place of the earlier one (same kind and manager unless «الحقل» = تقييم أداء /
+//                    تقييم وتجديد, «القيمة» = manager); the earlier ones of that kind are deleted for good (not kept in the bin)
 //   إلغاء قيد الإصدار → undo «قيد الإصدار» for a document (الحقل = which document)
 //   حذف من التأمين → deleted from the medical insurance policy: the member and the dependents under the same
 //                    membership leave the insurance list (kept in the recycle bin) — works after «حذف» too
@@ -845,6 +851,7 @@ H.master = async (db, wb) => {
 //   عاد            → back in the Kingdom (no longer counted as outside on an exit/re-entry visa)
 //   سكن            → the name the person is written under in the housing sheet (القيمة), linked now and on later uploads
 const FIX_FIELDS = { "الاسم عربي": "name_ar", "الاسم": "name_ar", "الاسم إنجليزي": "name_en", "الجوال": "mobile", "الإيميل": "email", "القسم": "department", "القطاع": "sector", "المسمى": "job_title", "المسمى الوظيفي": "job_title", "مهنة قوى": "qiwa_job", "مهنة الإقامة": "iqama_job", "الجنسية": "nationality", "الجنس": "gender", "الميلاد": "birth_date", "الانضمام": "join_date", "المباشرة": "start_date", "الدرجة": "grade", "الإجازة": "leave_days", "الأساسي": "basic_salary", "الراتب الأساسي": "basic_salary", "السكن": "housing", "النقل": "transport", "الإجمالي": "total_salary", "الراتب الإجمالي": "total_salary", "البنك": "bank", "الآيبان": "iban", "الشركة": "company", "الرقم الوظيفي": "emp_no", "ساعات العمل": "work_hours", "ملاحظات": "notes" };
+const NEW_APR = "تصحيحات — تقييم جديد"; // created_by of appraisals made by «تقييم جديد»
 const FIX_DOCS = { "الإقامة": "iqama", "الجواز": "passport", "الشهادة الصحية": "health", "أجير": "ajeer", "رخصة العمل": "work_permit", "العقد": "contract", "التأمين": "insurance" };
 
 H.fixes = async (db, wb) => {
@@ -1001,6 +1008,33 @@ H.fixes = async (db, wb) => {
       if (exp > soon) { out.push(`↩ ${nm(e)}: العقد ساري لين ${exp} — مجدد من قبل`); done++; continue; }
       const r2 = await renewContractDoc(db, c, "manual");
       out.push(`🔁 ${nm(e)}: تجدد العقد سنة — من ${r2.start} إلى ${r2.end}`);
+    } else if (act === "تقييم جديد") {
+      // A fresh appraisal in place of the earlier one: same kind and manager unless «الحقل» / «القيمة» say
+      // otherwise. The earlier appraisals of that kind go for good — with their copies in the bin and the
+      // follow-ups they made. Uploading the same file again changes nothing.
+      const kindOf = (a) => a.purpose || "renewal";
+      const prev = await db.query("SELECT id, purpose, status, manager_name, manager_title, created_by, created_at FROM appraisals WHERE employee_id = $1 ORDER BY created_at DESC, id DESC", [e.id]);
+      const purpose = /أداء/.test(field) ? "performance" : /تجديد/.test(field) ? "renewal" : prev[0] ? kindOf(prev[0]) : null;
+      if (!purpose) { out.push(`❔ ${nm(e)}: ما عنده تقييم سابق — اكتب «تقييم أداء» أو «تقييم وتجديد» في «الحقل» واسم المدير في «القيمة»`); continue; }
+      const same = prev.filter((a) => kindOf(a) === purpose), last = same[0];
+      if (last && last.created_by === NEW_APR && last.status === "manager" && Date.now() - new Date(last.created_at).getTime() < 3 * 864e5) {
+        out.push(`↩ ${nm(e)}: التقييم الجديد موجود من قبل (رقم ${last.id}) — ما تغير شي`); done++; continue;
+      }
+      const mname = txt(val) || last?.manager_name || prev[0]?.manager_name;
+      if (!mname) { out.push(`❔ ${nm(e)}: اكتب اسم المدير في «القيمة»`); continue; }
+      const mtitle = [last, prev[0]].find((a) => a && a.manager_name === mname)?.manager_title || null;
+      for (const a of same) await db.query("DELETE FROM appraisals WHERE id = $1", [a.id]);
+      const binned = await db.query(
+        "DELETE FROM trash WHERE entity = 'appraisals' AND data->'row'->>'employee_id' = $1 AND COALESCE(data->'row'->>'purpose', 'renewal') = $2 RETURNING id",
+        [String(e.id), purpose]);
+      const tasks = await db.query(
+        "DELETE FROM tasks WHERE source = 'appraisal' AND title LIKE $1 AND (id_no = $2 OR (id_no IS NULL AND person = $3)) RETURNING id",
+        [purpose === "performance" ? "تقييم أداء مكتمل%" : "تقييم مكتمل%", id, nm(e)]);
+      const a = await createAppraisal(db, { employee_id: e.id, manager_name: mname, manager_title: mtitle, period: String(new Date().getFullYear()), created_by: NEW_APR, purpose });
+      const st = (s) => ({ manager: "بانتظار المدير", employee: "بانتظار الموظف", completed: "مكتمل" }[s] || s);
+      const gone = [same.length && `رقم ${same.map((x) => `${x.id} (${st(x.status)})`).join("، ")}`, binned.length && `${binned.length} من السلة`, tasks.length && `${tasks.length} متابعة`].filter(Boolean);
+      const other = prev.length - same.length;
+      out.push(`🆕 ${nm(e)}: ${gone.length ? `انحذف السابق نهائيًا (${gone.join(" • ")})` : "ما كان له تقييم سابق من نفس النوع"} — وانعمل تقييم جديد رقم ${a?.id ?? "❔"} — ${purpose === "performance" ? "تقييم أداء" : "تقييم وتجديد عقد"} — المدير ${mname}${other ? ` • باقي له ${other} تقييم من النوع الثاني` : ""} (الرابط في صفحة «التقييم وتجديد العقود»)`);
     } else if (act === "تقييم وتجديد" || act === "تقييم أداء") {
       // «تقييم أداء» = regular performance appraisal (no contract decision); «تقييم وتجديد» = appraisal + renewal.
       const purpose = act === "تقييم أداء" ? "performance" : "renewal";
