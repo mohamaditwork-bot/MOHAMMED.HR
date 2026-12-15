@@ -1842,6 +1842,14 @@ PAGES.tasks = () => {
     $(".page-head .acts", $("#view"))?.insertAdjacentHTML("afterbegin", `<button class="btn" id="closeDone" title="${esc(t("cd.t"))}">🔄 ${esc(t("cd.btn"))}</button>`);
     $("#closeDone")?.addEventListener("click", closeDoneNow);
   }
+  const done = (D.tasks || []).filter((x) => x.status === "done").length;
+  if (isAdmin() && done) {
+    $("#closeDone")?.insertAdjacentHTML("afterend", `<button class="btn ghost" id="purgeDone" title="${esc(t("pdn.t"))}">🧹 ${esc(t("pdn.btn").replace("{n}", done))}</button>`);
+    $("#purgeDone")?.addEventListener("click", async () => {
+      if (!confirm(t("pdn.q").replace("{n}", done))) return;
+      try { const r = await api("/api/closedone", { method: "DELETE", body: {} }); toast(t("pdn.done").replace("{n}", r.purged)); await refresh(); } catch (e) { toast(e.message, true); }
+    });
+  }
   bindTaskTabs();
 };
 // The site closes every follow-up its data shows as done (valid document, renewed contract, person left…).
@@ -1872,6 +1880,7 @@ const ACT = {
   backup_download: ["نزّل نسخة احتياطية", "Downloaded a backup"], reset2fa: ["أعاد ضبط التحقق لمستخدم", "Reset a user's two-step"], reset_2fa: ["أعاد ضبط التحقق لمستخدم", "Reset a user's two-step"],
   reset_login: ["أعاد ضبط الدخول لمستخدم (من جديد)", "Reset a user's sign-in"],
   twofa_enabled: ["فعّل التحقق بخطوتين", "Turned on two-step"],
+  purge_all: ["أفرغ سلة المحذوفات", "Emptied the recycle bin"], purge_done: ["مسح المتابعات المنجزة", "Cleared finished follow-ups"],
 };
 const ENT = {
   employees: ["موظف", "employee"], documents: ["وثيقة", "document"], tasks: ["متابعة", "follow-up"], leaves: ["إجازة", "leave"],
@@ -2221,6 +2230,14 @@ PAGES.trash = async () => {
   $("#view").innerHTML = `${head(t("p.trash"), t("tr.desc"))}<div class="card" id="tb"><div class="empty">${esc(t("loading"))}</div></div>`;
   const rows = (await api("/api/trash")).rows;
   if (!rows.length) { $("#tb").innerHTML = `<p class="muted">${esc(t("tr.none"))}</p>`; return; }
+  if (isAdmin()) {
+    $(".page-head .acts", $("#view"))?.insertAdjacentHTML("afterbegin", `<button class="btn danger" id="emptyTrash" title="${esc(t("tr.empty.t"))}">🗑 ${esc(t("tr.empty"))}</button>`);
+    $("#emptyTrash")?.addEventListener("click", async () => {
+      const n = rows.length >= 500 ? "500+" : rows.length;
+      if (!confirm(t("tr.empty.q").replace("{n}", n))) return;
+      try { const r = await api("/api/trash?all=1", { method: "DELETE", body: {} }); toast(t("tr.emptied").replace("{n}", r.purged)); await reload(); renderNav(); route(); } catch (e) { toast(e.message, true); }
+    });
+  }
   dataTable($("#tb"), {
     id: "trash", rows, exportName: t("p.trash"),
     cols: [

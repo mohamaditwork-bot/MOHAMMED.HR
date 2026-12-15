@@ -793,10 +793,30 @@ async function closeDoneNow(req, env) {
   await audit(env, u, "close_done", "tasks", null, { closed: closed.length });
   return json({ closed });
 }
+// Clear the follow-ups marked done, for good (admin). New follow-ups only check open ones, so nothing comes back.
+async function purgeDone(req, env) {
+  const u = await requireUser(env, req, { admin: true });
+  if (u instanceof Response) return u;
+  const gone = await (await getDb(env)).query("DELETE FROM tasks WHERE status = 'done' RETURNING id");
+  await audit(env, u, "purge_done", "tasks", null, { count: gone.length });
+  return json({ purged: gone.length });
+}
 async function trash(req, env) {
   const u = await requireUser(env, req, { role: req.method === "GET" ? "viewer" : "editor" });
   if (u instanceof Response) return u;
+  if (req.method === "DELETE" && new URL(req.url).searchParams.get("all") === "1") return emptyTrash(env, u);
   return trashRoute(req, env, u, audit);
+}
+// Empty the whole bin for good (admin). People in it stay out of later imports, as after rev 7:
+// their ID numbers go to the «left» list first («إرجاع» in a corrections file still brings one back).
+async function emptyTrash(env, u) {
+  if (u.role !== "admin") return json({ error: "إفراغ السلة للمدير فقط" }, 403);
+  const db = await getDb(env);
+  const left = await db.query("SELECT DISTINCT data->'row'->>'id_no' AS id FROM trash WHERE entity = 'employees'");
+  await addLeftIds(db, left.map((r) => r.id).filter(Boolean));
+  const gone = await db.query("DELETE FROM trash RETURNING id");
+  await audit(env, u, "purge_all", "trash", null, { count: gone.length });
+  return json({ purged: gone.length });
 }
 
 const ROUTES = {
@@ -819,7 +839,7 @@ const ROUTES = {
   "/api/sign": { GET: sign, POST: sign },
   "/api/trash": { GET: trash, POST: trash, DELETE: trash },
   "/api/renew": { POST: renewNow },
-  "/api/closedone": { POST: closeDoneNow },
+  "/api/closedone": { POST: closeDoneNow, DELETE: purgeDone },
   "/api/secrets": { PUT: secrets },
 };
 
