@@ -7,7 +7,7 @@ import { toTrash, restoreFromTrash } from "./trash.js";
 import { renewContractDoc } from "./renewals.js";
 import { createAppraisal, TOKEN_RE } from "./appraisals.js";
 import { CRITERIA_SETS, defaultSetFor } from "../public/js/appraisal-criteria.js";
-import { docApplies, docStatus, deptAr, leaveSpells, spellState, ATT_CODES, DEFAULT_SETTINGS } from "../public/js/logic.js";
+import { docApplies, docStatus, deptAr, leaveSpells, spellState, ATT_CODES, DEFAULT_SETTINGS, platformVerdict } from "../public/js/logic.js";
 
 const XLSX = XLSXns.SSF ? XLSXns : XLSXns.default;
 const ISO = /^\d{4}-\d{2}-\d{2}$/;
@@ -113,8 +113,16 @@ async function docExpiry(db, employeeId, type) {
   const v = r[0]?.expiry_date;
   return v instanceof Date ? v.toISOString().slice(0, 10) : v ? String(v).slice(0, 10) : null;
 }
+// Result + note of a staff member's platform row, recomputed from the marks (labour rows carry no result).
+function withVerdict(p, emp) {
+  if (emp?.kind && emp.kind !== "staff") return p;
+  const v = platformVerdict(p, emp);
+  p.result = v.result;
+  if (v.note) p.note = v.note; else delete p.note;
+  return p;
+}
 async function setPlatform(db, emp, patch) {
-  const p = { ...(emp.platform || {}), ...patch };
+  const p = withVerdict({ ...(emp.platform || {}), ...patch }, emp);
   emp.platform = p;
   await db.query("UPDATE employees SET platform = $1, updated_at = now() WHERE id = $2", [JSON.stringify(p), emp.id]);
 }
@@ -954,6 +962,7 @@ H.fixes = async (db, wb) => {
       const np = { ...((await db.query("SELECT platform FROM employees WHERE id = $1", [e.id]))[0]?.platform || {}) };
       np.exempt = [...new Set([...(Array.isArray(np.exempt) ? np.exempt : []), type])];
       np.exempt_reason = { ...(np.exempt_reason || {}), [type]: why || "لا ينطبق" };
+      withVerdict(np, e);
       await db.query("UPDATE employees SET platform = $1, updated_at = now() WHERE id = $2", [JSON.stringify(np), e.id]);
       out.push(`🚫 ${nm(e)}: ${field} — لا ينطبق${why ? ` (${why})` : ""}`);
     } else if (act === "عاد" || act === "رجع") {
