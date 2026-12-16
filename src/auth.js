@@ -50,7 +50,11 @@ export async function verifyPassword(pw, stored) {
 // Roles from least to most access. "labor_viewer" sees contractor labour only, read-only: every route
 // needs at least "viewer" unless it explicitly allows it (and then returns labour data only).
 // "labor_editor" may also add / edit / delete contractor labour and their rows — never anything else.
-export const ROLES = ["labor_viewer", "labor_editor", "viewer", "editor", "admin"];
+// "apr_editor" (training & development) sees and runs the appraisals & contract renewals only: create, send
+// links, approve as HR, delete — with the staff names it needs and nothing else (no salaries, no other pages).
+export const ROLES = ["labor_viewer", "labor_editor", "apr_editor", "viewer", "editor", "admin"];
+// Who may see signing links and sign / change appraisals.
+export const APR_EDIT = new Set(["admin", "editor", "apr_editor"]);
 export const roleAtLeast = (role, min) => ROLES.indexOf(role) >= ROLES.indexOf(min);
 
 // ---------- users (KV key "users": { "<id>": { name, role, hash } }) ----------
@@ -162,7 +166,8 @@ export async function requireUser(env, req, { admin = false, role, stages = ["fu
   const st = t.st || "full";
   if (!stages.includes(st)) return json({ error: "أكمل خطوات الدخول أولًا", stage: st }, 403);
   if (!roleAtLeast(u.role, need)) return json({ error: need === "admin" ? "هذه الصلاحية للمدير فقط" : "ما عندك صلاحية تعديل" }, 403);
-  const user = { id: t.id, name: u.name, role: u.role, iat: t.iat, st, sv: u.sv || 0, ua: t.ua, ip: clientIp(req) };
+  // hr_approver: the only accounts that may approve (sign as HR) a finished appraisal — set by the admin per account.
+  const user = { id: t.id, name: u.name, role: u.role, hr_approver: !!u.hr_approver, iat: t.iat, st, sv: u.sv || 0, ua: t.ua, ip: clientIp(req) };
   try {
     req.sessionUser = user;
   } catch {}
