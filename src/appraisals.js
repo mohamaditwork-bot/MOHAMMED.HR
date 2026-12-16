@@ -240,7 +240,8 @@ export async function appraisalsRoute(req, env, user, audit) {
     return json({ ok: true, [col]: tok });
   }
   if (req.method === "PATCH") {
-    // HR approval: any HR user (admin, editor or the appraisals role) signs a completed appraisal once.
+    // HR approval: only the accounts the admin marked as approvers sign a completed appraisal, once.
+    if (!user.hr_approver) return json({ error: "اعتماد الموارد البشرية لأصحاب صلاحية الاعتماد فقط" }, 403);
     const id = parseInt(body.id, 10);
     const sig = String(body.sig || "");
     if (!SIG_RE.test(sig) || sig.length > 300000) return json({ error: "التوقيع مطلوب" }, 400);

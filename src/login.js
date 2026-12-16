@@ -76,7 +76,7 @@ export function loginRoutes({ audit, getSettings }) {
   async function me(req, env, extras) {
     const u = await requireUser(env, req, { role: "labor_viewer", stages: ["full", "pw", "setup", "2fa"] });
     if (u instanceof Response) return u;
-    return json({ user: { id: u.id, name: u.name, role: u.role }, stage: u.st, ...(u.st === "full" ? extras(env) : {}) });
+    return json({ user: { id: u.id, name: u.name, role: u.role, hr_approver: u.hr_approver }, stage: u.st, ...(u.st === "full" ? extras(env) : {}) });
   }
 
   async function password(req, env) {

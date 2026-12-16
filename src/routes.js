@@ -402,6 +402,26 @@ export async function getSettings(env) {
       await env.HR.put("settings", JSON.stringify(s));
     } catch (e) { console.error("rev 19 update failed", e); }
   }
+  // rev 20 (owner request): only the HR & GR Supervisor and the People & Culture Manager approve appraisals as HR
+  // (looked up by job title). Every other account — editors and the appraisals-only role included — loses it.
+  // The admin can change it per account on the users page afterwards.
+  if ((s.settings_rev || 0) < 20) {
+    try {
+      const db = await getDb(env);
+      const ok = new Set((await db.query(
+        "SELECT id_no FROM employees WHERE status <> 'left' AND kind = 'staff' AND (job_title ~* 'hr\\s*&\\s*gr\\s*supervisor' OR job_title ~* 'people\\s*&\\s*culture\\s*manager')")).map((r) => String(r.id_no)));
+      const users = await getUsers(env);
+      for (const [id, rec] of Object.entries(users)) {
+        const want = ok.has(id);
+        if (want === !!rec.hr_approver) continue;
+        if (want) rec.hr_approver = true; else delete rec.hr_approver;
+        await audit(env, { name: "النظام" }, "update", "user", id, { name: rec.name, hr_approver: want });
+      }
+      await saveUsers(env, users);
+      s = { ...s, settings_rev: 20 };
+      await env.HR.put("settings", JSON.stringify(s));
+    } catch (e) { console.error("rev 20 update failed", e); }
+  }
   return { ...DEFAULT_SETTINGS, ...s };
 }
 
@@ -440,7 +460,7 @@ async function users(req, env) {
   const me = await requireUser(env, req, { admin: true });
   if (me instanceof Response) return me;
   const all = await getUsers(env);
-  const list = () => json({ users: Object.entries(all).map(([id, u]) => ({ id, name: u.name, role: u.role, twofa: !!u.totp?.on, must_change: !!u.must_change })) });
+  const list = () => json({ users: Object.entries(all).map(([id, u]) => ({ id, name: u.name, role: u.role, hr_approver: !!u.hr_approver, twofa: !!u.totp?.on, must_change: !!u.must_change })) });
   if (req.method === "GET") return list();
   const body = await readJson(req);
   if (!body) return json({ error: "بيانات غير صحيحة" }, 400);
@@ -483,10 +503,13 @@ async function users(req, env) {
   const removedList = (await env.HR.get("users_removed", "json")) || [];
   if (removedList.includes(id)) await env.HR.put("users_removed", JSON.stringify(removedList.filter((x) => x !== id)));
   const weak = pw && (pw === id || pw.length < 10 || !/[A-Za-z\u0600-\u06FF]/.test(pw) || !/\d/.test(pw));
+  // Appraisal approval (HR signature) is a separate yes/no per account; it stays as it is unless sent.
+  const hrApprover = typeof body.hr_approver === "boolean" ? body.hr_approver : !!all[id]?.hr_approver;
   all[id] = { ...(all[id] || {}), name, role, hash: pw ? await hashPassword(pw) : all[id].hash, ...(pw ? { must_change: !!weak, sv: (all[id]?.sv || 0) + 1 } : {}) };
+  if (hrApprover) all[id].hr_approver = true; else delete all[id].hr_approver;
   await saveUsers(env, all);
   await clearFails(env, id);
-  await audit(env, me, existed ? "update" : "create", "user", id, { name, role });
+  await audit(env, me, existed ? "update" : "create", "user", id, { name, role, hr_approver: hrApprover });
   return list();
 }
 

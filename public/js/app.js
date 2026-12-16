@@ -2188,6 +2188,7 @@ PAGES.users = async () => {
   const draw = (users) => dataTable($("#tb"), {
     id: "users", rows: users.map((u) => ({ ...u, id: u.id })), exportName: t("p.users"),
     cols: [{ k: "id", label: t("u.id"), num: true }, { k: "name", label: t("u.name") }, { k: "role", label: t("u.role"), get: (u) => t("role." + u.role) },
+      { k: "hr_approver", label: t("u.hrapp"), get: (u) => (u.hr_approver ? "✔" : ""), render: (u) => (u.hr_approver ? `<span class="pill s-ok">✍️ ${esc(t("u.hrapp.y"))}</span>` : "") },
       { k: "twofa", label: t("sec.2fa"), get: (u) => (u.twofa ? "✔" : "✖"), render: (u) => `<span class="pill ${u.twofa ? "s-ok" : "s-near"}">${esc(u.twofa ? t("sec.on") : t("sec.pending"))}</span>${u.must_change ? ` <span class="pill s-none">${esc(t("sec.mustpw"))}</span>` : ""}` }],
     onRow: (u) => userForm(u, draw),
   });
@@ -2201,7 +2202,8 @@ function userForm(u, draw) {
       <div><label class="fl">${esc(t("u.id"))}</label><input class="input" id="uid" value="${esc(u?.id || "")}" ${u ? "disabled" : ""} dir="ltr" inputmode="numeric"></div>
       <div><label class="fl">${esc(t("u.name"))}</label><input class="input" id="un" value="${esc(u?.name || "")}"></div>
       <div><label class="fl">${esc(t("u.role"))}</label><select class="input" id="ur">${["labor_viewer", "labor_editor", "apr_editor", "viewer", "editor", "admin"].map((r) => `<option value="${r}" ${u?.role === r ? "selected" : ""}>${esc(t("role." + r))}</option>`).join("")}</select></div>
-      <div><label class="fl">${esc(t("u.pw"))}</label><input class="input" id="up" dir="ltr" autocomplete="new-password"></div></div><p class="msg err" id="ue"></p></div>
+      <div><label class="fl">${esc(t("u.pw"))}</label><input class="input" id="up" dir="ltr" autocomplete="new-password"></div>
+      <label class="full" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="uhr" ${u?.hr_approver ? "checked" : ""}> ✍️ ${esc(t("u.hrapp.t"))}</label></div><p class="msg err" id="ue"></p></div>
     <footer>${u && u.id !== ME.id ? `<button class="btn danger sm" id="udel" style="margin-inline-end:auto">${esc(t("delete"))}</button>` : ""}${u?.twofa ? `<button class="btn ghost sm" id="u2fa">📱 ${esc(t("sec.reset2fa"))}</button>` : ""}${u && u.id !== ME.id ? `<button class="btn ghost sm" id="urel" title="${esc(t("sec.relogin.t"))}">🔄 ${esc(t("sec.relogin"))}</button>` : ""}<button class="btn ghost" data-close>${esc(t("cancel"))}</button><button class="btn" id="us">${esc(t("save"))}</button></footer>`, "sm");
   $("#uid", m.root).addEventListener("change", () => {
     const e = D.employees.find((x) => x.id_no === $("#uid", m.root).value.trim());
@@ -2209,7 +2211,7 @@ function userForm(u, draw) {
   });
   $("#us", m.root).addEventListener("click", async () => {
     try {
-      const body = { id: u ? u.id : $("#uid", m.root).value.trim(), name: $("#un", m.root).value.trim(), role: $("#ur", m.root).value };
+      const body = { id: u ? u.id : $("#uid", m.root).value.trim(), name: $("#un", m.root).value.trim(), role: $("#ur", m.root).value, hr_approver: $("#uhr", m.root).checked };
       if ($("#up", m.root).value) body.password = $("#up", m.root).value;
       draw((await api("/api/users", { method: "POST", body })).users);
       m.close(); toast(t("saved"));
@@ -2526,9 +2528,10 @@ function managerMail(kind = "renewal") {
 async function viewAppraisal(id) {
   try {
     const v = await api("/api/appraisals?id=" + id);
-    const canHr = v.status === "completed" && !v.hr_signed_at && canEdit();
+    const canHr = v.status === "completed" && !v.hr_signed_at && !!ME?.hr_approver;
     const m = modal(`<header><h3>📄 ${esc(t("p.appraisals"))} — ${esc(v.employee.name_ar)}</h3><div style="display:flex;gap:6px"><button class="btn sm" id="aprPr">🖨 ${esc(t("apr.pdf"))}</button><button class="x" data-close>×</button></div></header>
       <div class="body">${renderDoc(v)}
+      ${v.status === "completed" && !v.hr_signed_at && !canHr ? `<p class="muted small no-print">✍️ ${esc(t("apr.hr.only"))}</p>` : ""}
       ${canHr ? `<div class="card no-print hr-sign"><h3>✍️ ${esc(t("apr.hr.title"))}</h3><p class="muted small">${esc(t("apr.hr.desc").replace("{n}", ME?.name || ""))}</p>
         <div class="sig-area"><canvas id="hrSig"></canvas><span class="sig-ph" id="hrPh">${esc(t("apr.hr.here"))}</span></div>
         <div style="display:flex;gap:8px;margin-top:8px;flex-wrap:wrap"><button class="btn ghost sm" id="hrClr">${esc(t("apr.hr.clear"))}</button><label class="btn ghost sm" for="hrUpl" style="cursor:pointer">📷 ${esc(t("apr.upload"))}</label><input type="file" id="hrUpl" accept="image/*" hidden><button class="btn" id="hrGo">✔ ${esc(t("apr.hr.go"))}</button></div></div>` : ""}</div>`, "wide");

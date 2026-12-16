@@ -166,7 +166,8 @@ export async function requireUser(env, req, { admin = false, role, stages = ["fu
   const st = t.st || "full";
   if (!stages.includes(st)) return json({ error: "أكمل خطوات الدخول أولًا", stage: st }, 403);
   if (!roleAtLeast(u.role, need)) return json({ error: need === "admin" ? "هذه الصلاحية للمدير فقط" : "ما عندك صلاحية تعديل" }, 403);
-  const user = { id: t.id, name: u.name, role: u.role, iat: t.iat, st, sv: u.sv || 0, ua: t.ua, ip: clientIp(req) };
+  // hr_approver: the only accounts that may approve (sign as HR) a finished appraisal — set by the admin per account.
+  const user = { id: t.id, name: u.name, role: u.role, hr_approver: !!u.hr_approver, iat: t.iat, st, sv: u.sv || 0, ua: t.ua, ip: clientIp(req) };
   try {
     req.sessionUser = user;
   } catch {}
