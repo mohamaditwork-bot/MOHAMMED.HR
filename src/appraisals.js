@@ -2,6 +2,7 @@
 // through private links: manager rates & signs, then the employee signs.
 import { getDb } from "./db.js";
 import { toTrash } from "./trash.js";
+import { APR_EDIT } from "./auth.js";
 import { CRITERIA_SETS, defaultSetFor, totalWeight } from "../public/js/appraisal-criteria.js";
 
 // Legacy criteria (weights total 70) — kept for appraisals created before department-specific sets.
@@ -202,7 +203,7 @@ export async function appraisalsRoute(req, env, user, audit) {
           WHERE a.id = $1`, [id]);
       if (!r[0]) return json({ error: "غير موجود" }, 404);
       const v = publicView({ ...r[0], role: "hr" });
-      const canSign = user.role === "admin" || user.role === "editor";
+      const canSign = APR_EDIT.has(user.role);
       return json({ ...v, id, id_no: r[0].id_no, token_mgr: canSign ? r[0].token_mgr : null, token_emp: canSign ? r[0].token_emp : null, created_at: iso(r[0].created_at) });
     }
     const rows = await db.query(
@@ -210,7 +211,7 @@ export async function appraisalsRoute(req, env, user, audit) {
               manager_signed_at, employee_signed_at, hr_name, hr_signed_at, token_mgr, token_emp, expires_at, created_by, created_at
          FROM appraisals ORDER BY created_at DESC`);
     // Signing links act as signatures — only people who may edit see them.
-    if (!(user.role === "admin" || user.role === "editor")) for (const r of rows) { r.token_mgr = null; r.token_emp = null; }
+    if (!APR_EDIT.has(user.role)) for (const r of rows) { r.token_mgr = null; r.token_emp = null; }
     return json({ rows: rows.map((r) => ({ ...r, manager_signed_at: iso(r.manager_signed_at), employee_signed_at: iso(r.employee_signed_at), hr_signed_at: iso(r.hr_signed_at), expires_at: iso(r.expires_at), created_at: iso(r.created_at) })) });
   }
   const body = await req.json().catch(() => null);
@@ -239,7 +240,7 @@ export async function appraisalsRoute(req, env, user, audit) {
     return json({ ok: true, [col]: tok });
   }
   if (req.method === "PATCH") {
-    // HR approval: any HR user (admin or editor) signs a completed appraisal once.
+    // HR approval: any HR user (admin, editor or the appraisals role) signs a completed appraisal once.
     const id = parseInt(body.id, 10);
     const sig = String(body.sig || "");
     if (!SIG_RE.test(sig) || sig.length > 300000) return json({ error: "التوقيع مطلوب" }, 400);

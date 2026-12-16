@@ -50,7 +50,11 @@ export async function verifyPassword(pw, stored) {
 // Roles from least to most access. "labor_viewer" sees contractor labour only, read-only: every route
 // needs at least "viewer" unless it explicitly allows it (and then returns labour data only).
 // "labor_editor" may also add / edit / delete contractor labour and their rows — never anything else.
-export const ROLES = ["labor_viewer", "labor_editor", "viewer", "editor", "admin"];
+// "apr_editor" (training & development) sees and runs the appraisals & contract renewals only: create, send
+// links, approve as HR, delete — with the staff names it needs and nothing else (no salaries, no other pages).
+export const ROLES = ["labor_viewer", "labor_editor", "apr_editor", "viewer", "editor", "admin"];
+// Who may see signing links and sign / change appraisals.
+export const APR_EDIT = new Set(["admin", "editor", "apr_editor"]);
 export const roleAtLeast = (role, min) => ROLES.indexOf(role) >= ROLES.indexOf(min);
 
 // ---------- users (KV key "users": { "<id>": { name, role, hash } }) ----------

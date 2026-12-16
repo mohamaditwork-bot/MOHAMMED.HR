@@ -2,7 +2,7 @@
 // `env` (secrets + the key-value store in env.HR).
 import {
   json, sameOrigin, requireUser, getUsers, saveUsers, hashPassword, verifyPassword,
-  isLocked, recordFail, clearFails, sessionCookie, clearCookie, ROLES, roleAtLeast,
+  isLocked, recordFail, clearFails, sessionCookie, clearCookie, ROLES, roleAtLeast, APR_EDIT,
 } from "./auth.js";
 import { getDb } from "./db.js";
 import { TABLES, coerce } from "./schema.js";
@@ -375,6 +375,33 @@ export async function getSettings(env) {
       await env.HR.put("settings", JSON.stringify(s));
     } catch (e) { console.error("rev 18 update failed", e); }
   }
+  // rev 19 (owner request): an appraisals-only account for the Training Manager (training & development runs the
+  // appraisals and contract renewals), looked up by job title as in rev 16. Username = ID number, first password =
+  // ID number, changed at first sign-in, then two-step verification. A read-only account for that person becomes
+  // appraisals-only; a deleted account or one with more access is left alone.
+  if ((s.settings_rev || 0) < 19) {
+    try {
+      const db = await getDb(env);
+      const tm = await db.query("SELECT id_no, name_ar, name_en FROM employees WHERE status <> 'left' AND kind = 'staff' AND job_title ~* 'training'");
+      const users = await getUsers(env);
+      const removed = new Set((await env.HR.get("users_removed", "json")) || []);
+      const p = tm.length === 1 ? tm[0] : null, id = String(p?.id_no || "");
+      if (p && /^[12]\d{9}$/.test(id) && !removed.has(id)) {
+        const name = p.name_ar || p.name_en || id;
+        if (!users[id]) {
+          users[id] = { name, role: "apr_editor", hash: await hashPassword(id), must_change: true, sv: 1 };
+          await saveUsers(env, users);
+          await audit(env, { name: "النظام" }, "create", "user", id, { name, role: "apr_editor" });
+        } else if (users[id].role === "viewer") {
+          users[id] = { ...users[id], role: "apr_editor" };
+          await saveUsers(env, users);
+          await audit(env, { name: "النظام" }, "update", "user", id, { name: users[id].name, role: "apr_editor" });
+        }
+      }
+      s = { ...s, settings_rev: 19 };
+      await env.HR.put("settings", JSON.stringify(s));
+    } catch (e) { console.error("rev 19 update failed", e); }
+  }
   return { ...DEFAULT_SETTINGS, ...s };
 }
 
@@ -509,15 +536,31 @@ async function laborScope(db, table, method, body, data) {
   }
   return null;
 }
+// Appraisals & renewals only (training & development): current staff with the fields an appraisal needs, their
+// contracts (renewal dates) and every appraisal with its signing links. No salaries, no other records.
+const APR_EMP_COLS = ["id", "kind", "status", "emp_no", "name_ar", "name_en", "id_no", "nationality", "gender", "mobile", "email", "department", "job_title", "join_date", "start_date", "company"];
+function aprOnly(data) {
+  const withApr = new Set((data.appraisals || []).map((a) => a.employee_id));
+  const emps = (data.employees || []).filter((e) => (e.kind === "staff" && e.status !== "left") || withApr.has(e.id))
+    .map((e) => Object.fromEntries(APR_EMP_COLS.map((k) => [k, e[k] ?? null])));
+  const ids = new Set(emps.map((e) => e.id));
+  const out = { employees: emps, appraisals: data.appraisals || [], attachments: [], storage: null };
+  for (const [t, rows] of Object.entries(data)) {
+    if (t in out || !Array.isArray(rows)) continue;
+    out[t] = t === "documents" ? rows.filter((d) => d.doc_type === "contract" && ids.has(d.employee_id)) : [];
+  }
+  return out;
+}
 const publicSettings = (s) => Object.fromEntries(Object.entries(s).filter(([k]) => !/email|key|secret|token/i.test(k)));
 
 async function all(req, env) {
   const u = await requireUser(env, req, { role: "labor_viewer" });
   if (u instanceof Response) return u;
   if (LABOR_ROLES.has(u.role)) return json({ ...laborOnly(await loadAll(env)), settings: publicSettings(await getSettings(env)) });
+  if (u.role === "apr_editor") return json({ ...aprOnly(await loadAll(env)), settings: publicSettings(await getSettings(env)) });
   const data = await loadAll(env);
   // Signing links act as signatures — only people who may edit get them.
-  if (!(u.role === "admin" || u.role === "editor")) for (const a of data.appraisals || []) { a.token_mgr = null; a.token_emp = null; }
+  if (!APR_EDIT.has(u.role)) for (const a of data.appraisals || []) { a.token_mgr = null; a.token_emp = null; }
   return json({ ...data, settings: await getSettings(env) });
 }
 
@@ -782,8 +825,9 @@ async function backup(req, env) {
 }
 
 async function appraisals(req, env) {
-  const u = await requireUser(env, req, { role: req.method === "GET" ? "viewer" : "editor" });
+  const u = await requireUser(env, req, { role: "apr_editor" });
   if (u instanceof Response) return u;
+  if (req.method !== "GET" && !APR_EDIT.has(u.role)) return json({ error: "ما عندك صلاحية تعديل" }, 403);
   return appraisalsRoute(req, env, u, audit);
 }
 const sign = async (req, env) => ((await rateLimited(env, req, "sign", 60)) ? json({ error: "محاولات كثيرة — حاول لاحقًا" }, 429) : signRoute(req, env, audit));

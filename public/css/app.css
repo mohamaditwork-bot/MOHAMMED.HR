@@ -776,3 +776,14 @@ td.att-x { color: var(--red); font-weight: 800; }
   .lv-cal td.on, .lv-cal td.today, .lv-dot, .lv-pill i, .lv-bar .trk span, .lv-top-b i { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
   .lv-cal-wrap { overflow: visible; max-height: none; }
 }
+/* Appraisals statistics */
+.as-filters select.input { flex: 0 1 240px; }
+.as-bar { display: inline-block; width: 64px; height: 6px; border-radius: 3px; background: var(--line); vertical-align: middle; margin-inline-end: 6px; overflow: hidden; }
+.as-bar i { display: block; height: 100%; background: var(--green); border-radius: 3px; }
+.as-rate { white-space: nowrap; }
+.as-gap { margin-bottom: 16px; }
+.as-dept tfoot td { border-top: 2px solid var(--line); }
+@media print {
+  .as-bar { background: #e6e7ee; }
+  .as-bar i { background: #1d8048; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+}

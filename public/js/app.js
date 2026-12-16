@@ -26,11 +26,13 @@ let EMP = new Map(); // id -> employee
 let charts = [];
 const tableState = {};
 
-const canEdit = () => ME && (ME.role === "editor" || ME.role === "admin" || ME.role === "labor_editor");
+const canEdit = () => ME && ["editor", "admin", "labor_editor", "apr_editor"].includes(ME.role);
 const isAdmin = () => ME && ME.role === "admin";
 // Read-only account limited to contractor labour: only these pages (the server sends labour data only).
 const laborOnly = () => ME && (ME.role === "labor_viewer" || ME.role === "labor_editor");
 const LABOR_PAGES = ["labor", "housing", "documents", "insurance", "dependents"];
+// Training & development: the appraisals & contract renewals page only (the server sends just what it needs).
+const aprRole = () => ME && ME.role === "apr_editor";
 const settings = () => ({ ...DEFAULT_SETTINGS, ...(D?.settings || {}) });
 
 async function api(path, opts = {}) {
@@ -138,7 +140,7 @@ function renderNav() {
   let h = "";
   for (const [g, items, adminOnly] of NAV) {
     if (adminOnly && !isAdmin()) continue;
-    const shown = laborOnly() ? items.filter((k) => LABOR_PAGES.includes(k)) : items;
+    const shown = laborOnly() ? items.filter((k) => LABOR_PAGES.includes(k)) : aprRole() ? items.filter((k) => k === "appraisals") : items;
     if (!shown.length) continue;
     h += `<div class="nav-group">${esc(t(g))}</div>`;
     for (const k of shown) {
@@ -174,6 +176,7 @@ const PAGES = {};
 function currentPage() {
   const k = (location.hash || "#dashboard").slice(1).split("/")[0];
   if (laborOnly()) return LABOR_PAGES.includes(k) && PAGES[k] ? k : "labor";
+  if (aprRole()) return "appraisals";
   if (["settings", "users", "audit"].includes(k) && !isAdmin()) return "dashboard";
   return PAGES[k] ? k : "dashboard";
 }
@@ -532,7 +535,8 @@ function buildPagePrint() {
     return printDoc({ title, body: cleanHtml(c.innerHTML), landscape: cols > 7 });
   }
   if (lastTable && $("#view").contains(lastTable.root)) return printDoc(tablePrint(title));
-  return printDoc(viewPrint(title));
+  const sub = $("#view [data-psub]")?.dataset.psub;
+  return printDoc({ ...viewPrint(title), ...(sub ? { subtitle: sub } : {}) });
 }
 
 // The employee file as an official record (every section, not just the open tab).
@@ -2196,7 +2200,7 @@ function userForm(u, draw) {
     <div class="body"><div class="form-grid">
       <div><label class="fl">${esc(t("u.id"))}</label><input class="input" id="uid" value="${esc(u?.id || "")}" ${u ? "disabled" : ""} dir="ltr" inputmode="numeric"></div>
       <div><label class="fl">${esc(t("u.name"))}</label><input class="input" id="un" value="${esc(u?.name || "")}"></div>
-      <div><label class="fl">${esc(t("u.role"))}</label><select class="input" id="ur">${["labor_viewer", "labor_editor", "viewer", "editor", "admin"].map((r) => `<option value="${r}" ${u?.role === r ? "selected" : ""}>${esc(t("role." + r))}</option>`).join("")}</select></div>
+      <div><label class="fl">${esc(t("u.role"))}</label><select class="input" id="ur">${["labor_viewer", "labor_editor", "apr_editor", "viewer", "editor", "admin"].map((r) => `<option value="${r}" ${u?.role === r ? "selected" : ""}>${esc(t("role." + r))}</option>`).join("")}</select></div>
       <div><label class="fl">${esc(t("u.pw"))}</label><input class="input" id="up" dir="ltr" autocomplete="new-password"></div></div><p class="msg err" id="ue"></p></div>
     <footer>${u && u.id !== ME.id ? `<button class="btn danger sm" id="udel" style="margin-inline-end:auto">${esc(t("delete"))}</button>` : ""}${u?.twofa ? `<button class="btn ghost sm" id="u2fa">📱 ${esc(t("sec.reset2fa"))}</button>` : ""}${u && u.id !== ME.id ? `<button class="btn ghost sm" id="urel" title="${esc(t("sec.relogin.t"))}">🔄 ${esc(t("sec.relogin"))}</button>` : ""}<button class="btn ghost" data-close>${esc(t("cancel"))}</button><button class="btn" id="us">${esc(t("save"))}</button></footer>`, "sm");
   $("#uid", m.root).addEventListener("change", () => {
@@ -2286,7 +2290,7 @@ function welcome() {
 }
 
 function setupQuickAdd() {
-  if (!canEdit()) return;
+  if (!canEdit() || aprRole()) return;
   const wrap = document.createElement("div");
   wrap.className = "fab no-print";
   wrap.innerHTML = `<div class="fab-menu hidden">
@@ -2671,42 +2675,244 @@ async function appraisalsZip() {
   };
 }
 
+// ================= APPRAISALS PAGE: statistics, contracts to appraise, list, Excel, print =================
+// One stage per appraisal: waiting for the manager / the employee, finished but not approved by HR yet, approved.
+const APR_STAGES = ["manager", "employee", "hrwait", "approved"];
+const aprStage = (a) => (a.status === "completed" ? (a.hr_signed_at ? "approved" : "hrwait") : a.status === "employee" ? "employee" : "manager");
+const stageLabel = (s) => (s === "hrwait" || s === "approved" ? t("as.l." + s) : APR_STATUS[s][L() === "en" ? 1 : 0]);
+const aprColors = () => (isDark()
+  ? { manager: "#ffb35c", employee: "#8fb1ff", hrwait: "#e3bf6b", approved: "#5ed492", bad: "#ff7b6e", none: "#7d8296", main: "#9ea3ff" }
+  : { manager: "#e8892a", employee: "#2f62c9", hrwait: "#b8902f", approved: "#1d8048", bad: "#c4372a", none: "#b4b8c7", main: "#23234f" });
+const SCORE_BANDS = [["< 60", 0, 60], ["60–69", 60, 70], ["70–79", 70, 80], ["80–89", 80, 90], ["90+", 90, Infinity]];
+const aprDept = (a) => EMP.get(a.employee_id)?.department || "";
+const scored = (list) => list.filter((a) => a.total !== null && a.total !== undefined && a.total !== "");
+const avgScore = (list) => { const s = scored(list); return s.length ? Math.round((s.reduce((x, a) => x + Number(a.total), 0) / s.length) * 10) / 10 : null; };
+const dayStr = (v) => (v ? fmtDate(String(v).slice(0, 10)) : "");
+
+// Staff contracts ending within the alert window (or ended) with no signed renewal decision and not leaving.
+function contractsToAppraise(dept = "") {
+  const st = settings();
+  return D.documents.filter((d) => d.doc_type === "contract")
+    .map((d) => ({ d, e: EMP.get(d.employee_id), s: docStatus(d, st) }))
+    .filter((x) => x.e && x.e.status !== "left" && x.e.kind === "staff" && ["near", "expired"].includes(x.s.status) && (!dept || (x.e.department || "") === dept))
+    .map((x) => ({ ...x, aprs: (D.appraisals || []).filter((a) => a.employee_id === x.e.id) }))
+    .filter((x) => !renewalReady(x.d, x.aprs, D.attachments || []) && !leavingReason(x.d, x.aprs))
+    .map((x) => ({ ...x, open: x.aprs.find((a) => a.purpose !== "performance" && a.status !== "completed") }))
+    .sort((a, b) => (a.s.days ?? 0) - (b.s.days ?? 0));
+}
+
+// Per department: counts by stage, decisions, completion and average score (largest first) + a total row.
+function aprByDept(list) {
+  const m = new Map();
+  for (const a of list) { const k = aprDept(a); if (!m.has(k)) m.set(k, []); m.get(k).push(a); }
+  const row = (k, l) => ({
+    k, n: l.length, ...Object.fromEntries(APR_STAGES.map((s) => [s, l.filter((a) => aprStage(a) === s).length])),
+    renew: l.filter((a) => a.decision === "renew").length, cond: l.filter((a) => a.decision === "renew_conditional").length, not: l.filter((a) => a.decision === "not_renew").length,
+    ack: l.filter((a) => a.employee_signed_at).length,
+    rate: l.length ? Math.round((l.filter((a) => a.status === "completed").length / l.length) * 100) : 0, avg: avgScore(l),
+  });
+  return { rows: [...m].map(([k, l]) => row(k, l)).sort((a, b) => b.n - a.n || a.k.localeCompare(b.k, "ar")), total: row("", list) };
+}
+
 PAGES.appraisals = () => {
+  const en = L() === "en";
   const kind = tableState.aprKind || "renewal";
+  const perf = kind === "performance";
   const every = (D.appraisals || []).filter((a) => EMP.has(a.employee_id));
-  const all = every.filter((a) => (kind === "performance") === (a.purpose === "performance"));
+  const ofKind = every.filter((a) => perf === (a.purpose === "performance"));
+  const depts = [...new Set(ofKind.map(aprDept).filter(Boolean))].sort((a, b) => a.localeCompare(b, "ar"));
+  const pers = [...new Set(ofKind.map((a) => String(a.period || "")).filter(Boolean))].sort().reverse();
+  const dept = depts.includes(tableState.aprDept) ? tableState.aprDept : "";
+  const per = pers.includes(tableState.aprPer) ? tableState.aprPer : "";
+  const all = ofKind.filter((a) => (!dept || aprDept(a) === dept) && (!per || String(a.period || "") === per));
   const tab = tableState.aprTab || "all";
-  const rows = all.filter((a) => tab === "all" || (tab === "open" ? a.status !== "completed" : a.status === "completed"));
+  const inTab = all.filter((a) => tab === "all" || (tab === "open" ? a.status !== "completed" : a.status === "completed"));
   const n = (fn) => all.filter(fn).length;
-  $("#view").innerHTML = `${head(t("p.appraisals"), t("apr.desc"), `${canEdit() ? `<button class="btn" id="addApr">+ ${esc(t("apr.new"))}</button><button class="btn ghost" id="aprZip" title="${esc(t("zip.btn.t"))}">⬇️ ${esc(t("zip.btn"))}</button>` : ""}<button class="btn ghost" data-act="print">${esc(t("print"))}</button>`)}
+  const stageN = (s) => n((a) => aprStage(a) === s);
+  const done = n((a) => a.status === "completed");
+  const rate = all.length ? Math.round((done / all.length) * 100) : 0;
+  const avg = avgScore(all);
+  const need = perf ? [] : contractsToAppraise(dept);
+  const byDept = aprByDept(all);
+  const kindName = t(perf ? "apr.k.perf" : "apr.k.renewal");
+  const psub = [kindName, dept && deptLabel(dept), per].filter(Boolean).join(" • ");
+  const kpi = (l, v, h = "", cls = "") => `<div class="card kpi ${cls}"><div class="l">${esc(l)}</div><div class="v num">${v}</div><div class="h">${esc(h)}</div></div>`;
+  const pctTxt = (v) => (v === null ? "—" : `${v}%`);
+  const sel = (id, label, vals, cur, fmt = (v) => v) => `<select class="input" id="${id}"><option value="">${esc(label)}</option>${vals.map((v) => `<option value="${esc(v)}" ${cur === v ? "selected" : ""}>${esc(fmt(v))}</option>`).join("")}</select>`;
+  const bar = (p) => `<span class="as-bar" title="${p}%"><i style="width:${p}%"></i></span><span class="num">${p}%</span>`;
+  const deptCols = perf ? ["manager", "hrwait", "approved"] : ["manager", "employee", "hrwait", "approved"];
+  const deptTable = byDept.rows.length ? `<div class="tbl compact as-dept"><table><thead><tr><th>${esc(t("as.dept"))}</th><th class="num">${esc(t("as.count"))}</th>${deptCols.map((s) => `<th class="num">${esc(t("as.s." + s))}</th>`).join("")}<th>${esc(t("as.rate"))}</th><th class="num">${esc(t("as.avg"))}</th></tr></thead>
+    <tbody>${byDept.rows.map((r) => `<tr><td>${esc(r.k ? deptLabel(r.k) : t("as.nodept"))}</td><td class="num"><b>${r.n}</b></td>${deptCols.map((s) => `<td class="num">${r[s] || `<span class="muted">0</span>`}</td>`).join("")}<td class="as-rate">${bar(r.rate)}</td><td class="num">${pctTxt(r.avg)}</td></tr>`).join("")}</tbody>
+    <tfoot><tr><td>${esc(t("as.totalrow"))}</td><td class="num">${byDept.total.n}</td>${deptCols.map((s) => `<td class="num">${byDept.total[s]}</td>`).join("")}<td class="as-rate">${bar(byDept.total.rate)}</td><td class="num">${pctTxt(byDept.total.avg)}</td></tr></tfoot></table></div>`
+    : `<p class="muted">${esc(t("apr.none"))}</p>`;
+  const needCard = perf ? "" : `<div class="card as-need as-gap"><h3>📅 ${esc(t("as.need"))} <span class="pill ${need.length ? "s-near" : "s-ok"}">${need.length}</span></h3>
+    <p class="muted small" style="margin:-6px 0 10px">${esc(t("as.need.d").replace("{d}", settings().contracts))}</p>
+    ${need.length ? `<div class="tbl compact"><table><thead><tr><th>${esc(f("employee_id"))}</th><th>${esc(t("as.dept"))}</th><th>${esc(t("as.end"))}</th><th class="num">${esc(t("as.days"))}</th><th>${esc(t("as.aprst"))}</th><th class="no-print"></th></tr></thead><tbody>
+      ${need.map((x) => `<tr><td><b>${esc(empName(x.e))}</b><br><small class="muted">${esc(x.e.job_title || "")}${x.e.emp_no ? ` • ${esc(x.e.emp_no)}` : ""}</small></td><td>${esc(deptLabel(x.e.department))}</td>
+        <td class="num">${esc(fmtDate(x.s.expiry))}</td><td class="num"><b class="${x.s.days < 0 ? "d-exp" : x.s.days <= 30 ? "d-near" : ""}">${x.s.days < 0 ? esc(t("as.ended").replace("{n}", -x.s.days)) : x.s.days}</b></td>
+        <td>${x.open ? `${aprPill(x.open.status)}<br><small class="muted">${esc(x.open.manager_name || "")}</small>` : `<span class="pill s-expired">${esc(t("as.noapr"))}</span>`}</td>
+        <td class="no-print">${!x.open && canEdit() ? `<span class="row-acts"><button class="btn sm" data-asnew="${x.e.id}">+ ${esc(t("as.start"))}</button></span>` : ""}</td></tr>`).join("")}</tbody></table></div>`
+      : `<p class="muted">✔ ${esc(t("as.need.none"))}</p>`}</div>`;
+
+  $("#view").innerHTML = `${head(t("p.appraisals"), t("apr.desc"), `${canEdit() ? `<button class="btn" id="addApr">+ ${esc(t("apr.new"))}</button><button class="btn ghost" id="aprZip" title="${esc(t("zip.btn.t"))}">⬇️ ${esc(t("zip.btn"))}</button>` : ""}<button class="btn ghost" id="aprXl" title="${esc(t("as.xl.t"))}">📊 ${esc(t("export"))}</button><button class="btn ghost" data-act="print">🖨 ${esc(t("print"))}</button>`)}
+    <span hidden data-psub="${esc(psub)}"></span>
     <div class="tabs apr-kind no-print">${[["renewal", "🔁 " + t("apr.k.renewal"), every.filter((a) => a.purpose !== "performance").length], ["performance", "📋 " + t("apr.k.perf"), every.filter((a) => a.purpose === "performance").length]]
       .map(([k, l, c]) => `<button data-akind="${k}" class="${kind === k ? "on" : ""}">${esc(l)} <span class="muted">(${c})</span></button>`).join("")}</div>
-    <div class="grid kpis">${kind === "performance" ? (() => {
-        const done = all.filter((a) => a.status === "completed"), avg = done.length ? Math.round(done.reduce((s, a) => s + Number(a.total || 0), 0) / done.length * 10) / 10 : null;
-        return `<div class="card kpi orange"><div class="l">${esc(APR_STATUS.manager[L() === "en" ? 1 : 0])}</div><div class="v num">${n((a) => a.status === "manager")}</div></div>
-      <div class="card kpi green"><div class="l">${esc(t("apr.k.done"))}</div><div class="v num">${done.length}</div></div>
-      <div class="card kpi blue"><div class="l">${esc(t("apr.k.avg"))}</div><div class="v num">${avg != null ? avg + "%" : "—"}</div></div>
-      <div class="card kpi"><div class="l">${esc(t("apr.ack.ok"))}</div><div class="v num">${n((a) => !!a.employee_signed_at)}</div></div>`;
-      })() : `<div class="card kpi orange"><div class="l">${esc(APR_STATUS.manager[L() === "en" ? 1 : 0])}</div><div class="v num">${n((a) => a.status === "manager")}</div></div>
-      <div class="card kpi blue"><div class="l">${esc(APR_STATUS.employee[L() === "en" ? 1 : 0])}</div><div class="v num">${n((a) => a.status === "employee")}</div></div>
-      <div class="card kpi green"><div class="l">${esc(bil(DECISIONS, "renew"))}</div><div class="v num">${n((a) => a.decision === "renew")}</div></div>
-      <div class="card kpi red"><div class="l">${esc(bil(DECISIONS, "not_renew"))} / ${esc(bil(DECISIONS, "renew_conditional"))}</div><div class="v num">${n((a) => a.decision && a.decision !== "renew")}</div></div>`}
+    <div class="toolbar no-print as-filters">
+      ${sel("asDept", t("as.alldept"), depts, dept, deptLabel)}
+      ${pers.length > 1 ? sel("asPer", t("as.allper"), pers, per) : ""}
+      ${dept || per ? `<button class="btn ghost sm" id="asReset">✕ ${esc(t("as.reset"))}</button>` : ""}
+      <span class="count">${esc(psub)}</span>
     </div>
+    <div class="grid kpis">${perf
+      ? `${kpi(t("as.total"), all.length, `${t("as.rate")}: ${rate}%`)}
+        ${kpi(stageLabel("manager"), stageN("manager"), "", "orange")}
+        ${kpi(t("apr.k.done"), done, `${t("as.hrwait")}: ${stageN("hrwait")}`, "blue")}
+        ${kpi(t("as.hr"), stageN("approved"), "", "green")}
+        ${kpi(t("apr.k.avg"), pctTxt(avg), `${scored(all).length} ${t("as.scored")}`)}
+        ${kpi(t("apr.ack.ok"), n((a) => !!a.employee_signed_at), t("apr.ack.opt"))}`
+      : `${kpi(t("as.total"), all.length, `${t("as.rate")}: ${rate}%`)}
+        ${kpi(stageLabel("manager"), stageN("manager"), "", "orange")}
+        ${kpi(stageLabel("employee"), stageN("employee"), "", "blue")}
+        ${kpi(t("as.hr"), stageN("approved"), `${t("as.hrwait")}: ${stageN("hrwait")}`, "green")}
+        ${kpi(bil(DECISIONS, "renew"), n((a) => a.decision === "renew"), `${bil(DECISIONS, "renew_conditional")}: ${n((a) => a.decision === "renew_conditional")}`, "green")}
+        ${kpi(bil(DECISIONS, "not_renew"), n((a) => a.decision === "not_renew"), "", "red")}
+        ${kpi(t("apr.k.avg"), pctTxt(avg), `${scored(all).length} ${t("as.scored")}`)}
+        ${kpi(t("as.need.k"), need.length, t("as.need.h").replace("{d}", settings().contracts), need.length ? "orange" : "")}`}
+    </div>
+    <div class="grid g2">
+      <div class="card"><h3>${esc(t("as.c.status"))}</h3><div class="chart" id="asSt"></div></div>
+      <div class="card"><h3>${esc(t(perf ? "as.c.grade" : "as.c.decision"))}</h3><div class="chart" id="asDec"></div></div>
+    </div>
+    <div class="grid g2">
+      <div class="card"><h3>${esc(t("as.c.score"))}</h3><div class="chart" id="asSc" style="height:${Math.max(300, Math.min(byDept.rows.length, 14) * 30 + 80)}px"></div></div>
+      <div class="card"><h3>${esc(t("as.c.dept"))}</h3><div class="chart" id="asDp" style="height:${Math.max(300, Math.min(byDept.rows.length, 14) * 30 + 80)}px"></div></div>
+    </div>
+    <div class="card as-gap"><h3>${esc(t("as.t.dept"))}</h3>${deptTable}</div>
+    ${needCard}
     ${(() => {
       const mgr = all.some((a) => a.status === "manager" && a.token_mgr);
-      const emp = all.some((a) => a.token_emp && (kind === "performance" ? a.status === "completed" && !a.employee_signed_at : a.status === "employee"));
-      return canEdit() && (mgr || emp) ? `<div class="no-print" style="margin:-4px 0 12px;display:flex;gap:8px;flex-wrap:wrap">${mgr ? `<button class="btn ghost" id="mgrMail" title="${esc(t("apr.mgrmail.t"))}">✉️ ${esc(t("apr.mgrmail"))}</button>` : ""}${emp ? `<button class="btn ghost" id="empMsg" title="${esc(t("apr.empmsg.t"))}">📱 ${esc(t(kind === "performance" ? "apr.empmsg.opt" : "apr.empmsg"))}</button>` : ""}</div>` : "";
+      const emp = all.some((a) => a.token_emp && (perf ? a.status === "completed" && !a.employee_signed_at : a.status === "employee"));
+      return canEdit() && (mgr || emp) ? `<div class="no-print" style="margin:4px 0 12px;display:flex;gap:8px;flex-wrap:wrap">${mgr ? `<button class="btn ghost" id="mgrMail" title="${esc(t("apr.mgrmail.t"))}">✉️ ${esc(t("apr.mgrmail"))}</button>` : ""}${emp ? `<button class="btn ghost" id="empMsg" title="${esc(t("apr.empmsg.t"))}">📱 ${esc(t(perf ? "apr.empmsg.opt" : "apr.empmsg"))}</button>` : ""}</div>` : "";
     })()}
-    <div class="tabs no-print">${["all", "open", "done"].map((k) => `<button data-t="${k}" class="${tab === k ? "on" : ""}">${esc(t("apr.t." + k))}</button>`).join("")}</div>
-    <div class="card">${aprTable(rows)}</div>`;
+    <div class="tabs no-print">${["all", "open", "done"].map((k) => `<button data-t="${k}" class="${tab === k ? "on" : ""}">${esc(t("apr.t." + k))} <span class="muted">(${all.filter((a) => k === "all" || (k === "open" ? a.status !== "completed" : a.status === "completed")).length})</span></button>`).join("")}</div>
+    <div class="card"><h3>${esc(t("as.list"))} — ${esc(t("apr.t." + tab))}</h3>
+      <div class="toolbar no-print"><input class="input" id="asQ" placeholder="${esc(t("as.search"))}" value="${esc(tableState.aprQ || "")}"><span class="count" id="asCnt"></span></div>
+      <div id="aprList"></div></div>`;
+
+  // The list follows the search box without redrawing the page (the box keeps focus).
+  const match = (a) => {
+    const q = norm(tableState.aprQ || "");
+    if (!q) return true;
+    const e = EMP.get(a.employee_id) || {};
+    return [e.name_ar, e.name_en, e.id_no, e.emp_no, e.job_title, a.manager_name, `ap-${a.id}`].some((v) => v && norm(v).includes(q));
+  };
+  const listRows = () => inTab.filter(match);
+  const drawList = () => {
+    const rows = listRows();
+    $("#aprList").innerHTML = aprTable(rows);
+    $("#asCnt").textContent = `${rows.length} / ${inTab.length}`;
+    bindApr($("#aprList"));
+  };
+  drawList();
+  let qT;
+  $("#asQ").addEventListener("input", (ev) => { clearTimeout(qT); qT = setTimeout(() => { tableState.aprQ = ev.target.value; drawList(); }, 150); });
+  $("#asDept").addEventListener("change", (ev) => { tableState.aprDept = ev.target.value; route(); });
+  $("#asPer")?.addEventListener("change", (ev) => { tableState.aprPer = ev.target.value; route(); });
+  $("#asReset")?.addEventListener("click", () => { tableState.aprDept = ""; tableState.aprPer = ""; route(); });
   $("#addApr")?.addEventListener("click", () => newAppraisal(""));
   $("#aprZip")?.addEventListener("click", () => appraisalsZip().catch((e) => toast(e.message, true)));
+  $("#aprXl").addEventListener("click", () => aprExcel({ perf, kindName, psub, all, list: listRows(), byDept, need, rate, avg }));
   $("#mgrMail")?.addEventListener("click", () => managerMail(kind));
   $("#empMsg")?.addEventListener("click", () => employeeMessages(kind));
+  $$("[data-asnew]").forEach((b) => b.addEventListener("click", () => newAppraisal(b.dataset.asnew, { purpose: "renewal" })));
   $$("[data-t]").forEach((b) => b.addEventListener("click", () => { tableState.aprTab = b.dataset.t; route(); }));
-  $$("[data-akind]", $("#view")).forEach((b) => b.addEventListener("click", () => { tableState.aprKind = b.dataset.akind; tableState.aprTab = "all"; route(); }));
-  bindApr($("#view"));
+  $$("[data-akind]", $("#view")).forEach((b) => b.addEventListener("click", () => { tableState.aprKind = b.dataset.akind; tableState.aprTab = "all"; tableState.aprDept = ""; tableState.aprPer = ""; route(); }));
+
+  // ---- charts ----
+  const C = aprColors();
+  const label = { color: isDark() ? "#e8e9f3" : "#191a2c" };
+  const muted = isDark() ? "#9a9db5" : "#6a6d82";
+  const ring = isDark() ? "#171a2e" : "#ffffff";
+  const center = (big, small) => ({ show: true, position: "center", formatter: () => `{b|${big}}\n{s|${small}}`, rich: { b: { fontSize: 26, fontWeight: 800, color: label.color, lineHeight: 32 }, s: { fontSize: 11.5, color: muted, lineHeight: 16 } } });
+  const donut = (el, data, big, small) => chart(el, {
+    tooltip: { trigger: "item", formatter: (p) => `${esc(p.name)}: <b>${p.value}</b> (${p.percent}%)` },
+    legend: { bottom: 0, textStyle: label, itemWidth: 12, itemHeight: 12 },
+    series: [{ type: "pie", radius: ["54%", "76%"], center: ["50%", "43%"], label: center(big, small), labelLine: { show: false }, emphasis: { scale: false, label: center(big, small) },
+      itemStyle: { borderColor: ring, borderWidth: 2 }, data: data.filter((d) => d.value > 0).length ? data : [{ name: t("none"), value: 0, itemStyle: { color: C.none } }] }],
+  });
+  donut($("#asSt"), APR_STAGES.filter((s) => !(perf && s === "employee")).map((s) => ({ name: stageLabel(s), value: stageN(s), itemStyle: { color: C[s] } })), `${rate}%`, t("as.rate"));
+  if (perf) {
+    const g = Object.keys(GRADES);
+    const gc = [C.approved, isDark() ? "#4fd1d1" : "#16a3a3", C.employee, C.manager, C.bad];
+    chart($("#asDec"), { tooltip: { trigger: "axis", axisPointer: { type: "shadow" } }, grid: { top: 18, left: 8, right: 8, bottom: 8, containLabel: true },
+      xAxis: { type: "category", data: g.map((k) => bil(GRADES, k)), axisLabel: { ...label, interval: 0 }, axisTick: { show: false } }, yAxis: { type: "value", minInterval: 1, axisLabel: { color: muted }, splitLine: { lineStyle: { opacity: 0.35 } } },
+      series: [{ type: "bar", barMaxWidth: 34, itemStyle: { borderRadius: [4, 4, 0, 0] }, label: { show: true, position: "top", color: label.color }, data: g.map((k, i) => ({ value: n((a) => a.grade === k), itemStyle: { color: gc[i] } })) }] });
+  } else {
+    const dec = n((a) => !!a.decision), yes = n((a) => a.decision === "renew" || a.decision === "renew_conditional");
+    donut($("#asDec"), [
+      { name: bil(DECISIONS, "renew"), value: n((a) => a.decision === "renew"), itemStyle: { color: C.approved } },
+      { name: bil(DECISIONS, "renew_conditional"), value: n((a) => a.decision === "renew_conditional"), itemStyle: { color: C.hrwait } },
+      { name: bil(DECISIONS, "not_renew"), value: n((a) => a.decision === "not_renew"), itemStyle: { color: C.bad } },
+      { name: t("as.nodec"), value: all.length - dec, itemStyle: { color: C.none } },
+    ], dec ? `${Math.round((yes / dec) * 100)}%` : "—", t("as.renewrate"));
+  }
+  chart($("#asSc"), { tooltip: { trigger: "axis", axisPointer: { type: "shadow" } }, grid: { top: 18, left: 8, right: 8, bottom: 8, containLabel: true },
+    xAxis: { type: "category", data: SCORE_BANDS.map((b) => b[0]), axisLabel: { ...label, interval: 0 }, axisTick: { show: false } }, yAxis: { type: "value", minInterval: 1, axisLabel: { color: muted }, splitLine: { lineStyle: { opacity: 0.35 } } },
+    series: [{ name: t("as.count"), type: "bar", barMaxWidth: 38, itemStyle: { color: C.main, borderRadius: [4, 4, 0, 0] }, label: { show: true, position: "top", color: label.color, formatter: (p) => (p.value ? p.value : "") },
+      data: SCORE_BANDS.map(([, lo, hi]) => scored(all).filter((a) => Number(a.total) >= lo && Number(a.total) < hi).length) }] });
+  const top = byDept.rows.slice(0, 14).reverse();
+  chart($("#asDp"), { tooltip: { trigger: "axis", axisPointer: { type: "shadow" } }, legend: { bottom: 0, textStyle: label, itemWidth: 12, itemHeight: 12 }, grid: { top: 8, left: 8, right: 16, bottom: innerWidth < 640 ? 64 : 40, containLabel: true },
+    xAxis: { type: "value", minInterval: 1, axisLabel: { color: muted }, splitLine: { lineStyle: { opacity: 0.35 } } }, yAxis: { type: "category", data: top.map((r) => (r.k ? deptLabel(r.k) : t("as.nodept"))), axisLabel: label, axisTick: { show: false } },
+    series: deptCols.map((s) => ({ name: stageLabel(s), type: "bar", stack: "d", barMaxWidth: 20, itemStyle: { color: C[s], borderColor: ring, borderWidth: 1 }, data: top.map((r) => r[s]) })) });
 };
+
+// Excel workbook of the page as filtered: summary, the appraisals list, by department and (renewals) contracts to appraise.
+function aprExcel({ perf, kindName, psub, all, list, byDept, need, rate, avg }) {
+  if (!window.XLSX) return toast("Excel library is still loading", true);
+  const en = L() === "en";
+  const wb = XLSX.utils.book_new();
+  const add = (name, aoa, widths, filter = true) => {
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws["!cols"] = widths.map((w) => ({ wch: w }));
+    if (!en) ws["!views"] = [{ RTL: true }];
+    if (filter && aoa.length > 1) ws["!autofilter"] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: aoa.length - 1, c: aoa[0].length - 1 } }) };
+    XLSX.utils.book_append_sheet(wb, ws, name.slice(0, 31));
+  };
+  const cnt = (fn) => all.filter(fn).length;
+  const stage = (s) => cnt((a) => aprStage(a) === s);
+  add(t("as.sh.sum"), [
+    [t("as.x.item"), t("as.x.value")],
+    [t("p.appraisals"), kindName], [t("as.x.filter"), psub], [t("rep.date"), fmtDate(new Date().toISOString())], [t("rep.prepared"), ME?.name || ""],
+    [t("as.total"), all.length], [stageLabel("manager"), stage("manager")], ...(perf ? [] : [[stageLabel("employee"), stage("employee")]]),
+    [t("as.hrwait"), stage("hrwait")], [t("as.hr"), stage("approved")], [t("as.rate"), `${rate}%`], [t("apr.k.avg"), avg === null ? "" : `${avg}%`],
+    ...(perf ? [[t("apr.ack.ok"), cnt((a) => !!a.employee_signed_at)], ...Object.keys(GRADES).map((k) => [bil(GRADES, k), cnt((a) => a.grade === k)])]
+      : [[bil(DECISIONS, "renew"), cnt((a) => a.decision === "renew")], [bil(DECISIONS, "renew_conditional"), cnt((a) => a.decision === "renew_conditional")], [bil(DECISIONS, "not_renew"), cnt((a) => a.decision === "not_renew")], [t("as.need.k"), need.length]]),
+  ], [34, 40], false);
+  const wish = (w) => (w === "renew" ? t("as.wish.y") : w === "not_renew" ? t("as.wish.n") : "");
+  add(t("as.sh.list"), [
+    t(perf ? "as.x.cols.p" : "as.x.cols").split("|"),
+    ...list.map((a, i) => {
+      const e = EMP.get(a.employee_id) || {};
+      return [i + 1, `AP-${a.id}`, empName(e), e.emp_no || "", e.id_no || "", e.department ? deptLabel(e.department) : "", e.job_title || "", a.period || "", a.manager_name || "", a.manager_title || "",
+        stageLabel(aprStage(a)), a.total === null || a.total === undefined || a.total === "" ? "" : Number(a.total), a.grade ? bil(GRADES, a.grade) : "",
+        ...(perf ? [] : [a.decision ? bil(DECISIONS, a.decision) : "", wish(a.employee_wish), a.decision_note || ""]),
+        dayStr(a.manager_signed_at), dayStr(a.employee_signed_at), dayStr(a.hr_signed_at), a.hr_name || "", dayStr(a.created_at)];
+    }),
+  ], perf ? [5, 10, 30, 12, 13, 22, 26, 10, 24, 22, 22, 10, 12, 14, 14, 14, 22, 13] : [5, 10, 30, 12, 13, 22, 26, 10, 24, 22, 22, 10, 12, 16, 18, 30, 14, 14, 14, 22, 13]);
+  const dc = perf ? ["manager", "hrwait", "approved"] : ["manager", "employee", "hrwait", "approved"];
+  const drow = (r) => [r.k ? deptLabel(r.k) : t("as.nodept"), r.n, ...dc.map((s) => r[s]), ...(perf ? [r.ack] : [r.renew, r.cond, r.not]), `${r.rate}%`, r.avg === null ? "" : r.avg];
+  add(t("as.sh.dept"), [
+    [t("as.dept"), t("as.count"), ...dc.map((s) => stageLabel(s)), ...(perf ? [t("apr.ack.ok")] : [bil(DECISIONS, "renew"), bil(DECISIONS, "renew_conditional"), bil(DECISIONS, "not_renew")]), t("as.rate"), t("as.avg") + " %"],
+    ...byDept.rows.map(drow), drow({ ...byDept.total, k: "" }).map((v, i) => (i === 0 ? t("as.totalrow") : v)),
+  ], [26, 8, ...dc.map(() => 16), ...(perf ? [14] : [12, 14, 12]), 10, 12], false);
+  if (!perf) add(t("as.sh.need"), [
+    t("as.n.cols").split("|"),
+    ...need.map((x, i) => [i + 1, empName(x.e), x.e.emp_no || "", x.e.id_no || "", x.e.department ? deptLabel(x.e.department) : "", x.e.job_title || "", fmtDate(x.s.expiry), x.s.days,
+      x.open ? stageLabel(aprStage(x.open)) : t("as.noapr"), x.open?.manager_name || ""]),
+  ], [5, 30, 12, 13, 22, 26, 13, 10, 20, 24]);
+  XLSX.writeFile(wb, `appraisals-${perf ? "performance" : "renewal"}-${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
 
 // ================= REPORTS =================
 const REPORTS = ["quality", "leavers", "saud", "docs", "staff", "payroll", "labor"];
@@ -2840,6 +3046,8 @@ function showReport(k) {
 // ================= global search =================
 function setupSearch() {
   const q = $("#gq"), res = $("#gres");
+  // Appraisals-only account: no employee files to open — the appraisals page has its own search.
+  if (aprRole()) { q.closest(".gsearch")?.classList.add("hidden"); return; }
   const run = () => {
     const s = norm(q.value);
     if (s.length < 2) return res.classList.add("hidden");
