@@ -53,7 +53,7 @@ function sigBlock(label, name) {
 // Accor form helpers: the «reflect» prompts, and one card per competency group.
 const enS = (t) => (t ? `<small class="en" dir="ltr">${esc(t)}</small>` : "");
 const reflectBox = () => `<div class="card ac-reflect">${REFLECT.map(([ar, en], i) => (i ? `<span>• ${esc(ar)}${enS(en)}</span>` : `<b>${esc(ar)}${enS(en)}</b>`)).join("")}</div>`;
-const noteBox = (id, ph) => `<textarea class="input ac-in" data-n="${id}" rows="2" maxlength="1000" placeholder="${esc(ph)}"></textarea>`;
+const noteBox = (id, ph, req) => `<textarea class="input ac-in" data-n="${id}" rows="2" maxlength="1000" placeholder="${esc(ph)}"${req ? " required" : ""}></textarea>`;
 const notesFrom = () => Object.fromEntries([...view.querySelectorAll("[data-n]")].map((t) => [t.dataset.n, t.value.trim()]).filter(([, v]) => v));
 function accorCards(d, withRate) {
   const groups = [...new Set(d.criteria.map((c) => c.group))];
@@ -63,7 +63,7 @@ function accorCards(d, withRate) {
         ${c.d_ar ? `<p class="ac-d">${esc(c.d_ar)}${enS(c.d_en)}</p>` : ""}
         ${c.b_ar?.length ? `<details class="ac-b"><summary>السلوكيات الإرشادية / Indicative behaviours</summary><ul>${c.b_ar.map((b, k) => `<li>${esc(b)}${enS(c.b_en?.[k])}</li>`).join("")}</ul></details>` : ""}</div>
       ${withRate ? `<div class="rate stars4" data-c="${c.id}">${[1, 2, 3, 4].map((n) => `<button type="button" data-v="${n}" title="${esc(STARS[n][0])} — ${esc(STARS[n][1])}">${"★".repeat(n)}<small>${esc(STARS[n][2])}</small></button>`).join("")}</div>
-        ${noteBox(c.id, "تعليق المقيّم (اختياري) / Reviewer comment")}` : noteBox(c.id, "تعليقك على هذه الكفاءة (اختياري) / Your comment")}</div>`).join("")}</div>`).join("");
+        ${noteBox(c.id, "تعليق المقيّم (مطلوب) / Reviewer comment (required)", true)}` : noteBox(c.id, "تعليقك على هذه الكفاءة (اختياري) / Your comment")}</div>`).join("")}</div>`).join("");
 }
 
 function managerForm(d) {
@@ -73,17 +73,17 @@ function managerForm(d) {
     ${accor ? `${reflectBox()}<div class="card"><h3>قيّم كل كفاءة بالنجوم (1 – 4)</h3><p class="muted small" style="margin-top:0">Rate each competency from 1 to 4 stars</p>${legend}</div>
       ${accorCards(d, true)}
       <div class="card"><div class="live" id="live">التقييم العام: —</div>
-        <label class="lbl">التقييم العام — تعليق المقيّم / Overall comments<textarea class="input" id="cmt" rows="3" maxlength="2000"></textarea></label>
-        <label class="lbl">مزيد من التعليقات / الدعم المطلوب — Further comments / support required${noteBox("support", "")}</label>
-        <label class="lbl">أهداف قصيرة المدى للموظف لنقطة التحقق التالية — Short-term goals for the next check point${noteBox("goals", "")}</label></div>`
+        <label class="lbl">التقييم العام — تعليق المقيّم / Overall comments <b class="req">*</b><textarea class="input" id="cmt" rows="3" maxlength="2000" required></textarea></label>
+        <label class="lbl">مزيد من التعليقات / الدعم المطلوب — Further comments / support required <b class="req">*</b>${noteBox("support", "", true)}</label>
+        <label class="lbl">أهداف قصيرة المدى للموظف لنقطة التحقق التالية — Short-term goals for the next check point <b class="req">*</b>${noteBox("goals", "", true)}</label></div>`
     : `<div class="card"><h3>قيّم الموظف (1 = ضعيف … 5 = ممتاز)</h3><p class="muted small" style="margin-top:0">Rate each criterion from 1 (weak) to 5 (excellent)</p>
       ${d.criteria.map((c, i) => `<div class="crit"><div class="crit-t"><b>${i + 1}. ${esc(c.ar)}</b><small>${esc(c.en)} • الوزن ${c.w}</small></div>
         <div class="rate" data-c="${c.id}">${[1, 2, 3, 4, 5].map((n) => `<button type="button" data-v="${n}" title="${esc(SCALE[n])}">${n}<small>${esc(SCALE[n])}</small></button>`).join("")}</div></div>`).join("")}
       <div class="live" id="live">النتيجة: —</div></div>`}
-    ${perf ? (accor ? "" : `<div class="card"><label class="lbl">ملاحظات المدير / Comments<textarea class="input" id="cmt" rows="3"></textarea></label></div>`) : `<div class="card"><h3>قرار تجديد العقد / Contract renewal</h3>
+    ${perf ? (accor ? "" : `<div class="card"><label class="lbl">ملاحظات المدير / Comments <b class="req">*</b><textarea class="input" id="cmt" rows="3" required></textarea></label></div>`) : `<div class="card"><h3>قرار تجديد العقد / Contract renewal</h3>
       <div class="decs">${Object.entries(DECISIONS).map(([k, [ar, en]]) => `<label class="dec ${k}"><input type="radio" name="dec" value="${k}"><b>${esc(ar)}</b><small>${esc(en)}</small></label>`).join("")}</div>
-      <label class="lbl" id="noteL">السبب / الشروط (مطلوب لعدم التجديد أو التجديد المشروط)<textarea class="input" id="note" rows="2"></textarea></label>
-      ${accor ? "" : `<label class="lbl">ملاحظات المدير / Comments<textarea class="input" id="cmt" rows="3"></textarea></label>`}</div>`}
+      <label class="lbl" id="noteL">السبب / الملاحظات / الشروط — Reason / notes <b class="req">*</b><textarea class="input" id="note" rows="2" required></textarea></label>
+      ${accor ? "" : `<label class="lbl">ملاحظات المدير / Comments <b class="req">*</b><textarea class="input" id="cmt" rows="3" required></textarea></label>`}</div>`}
     ${sigBlock(accor ? "توقيع المقيّم / Reviewer signature" : "توقيع المدير المباشر / Manager signature", d.manager_name)}`;
   const scores = {};
   const live = () => {
@@ -100,8 +100,26 @@ function managerForm(d) {
     const b = ev.target.closest("button"); if (!b) return;
     scores[g.dataset.c] = +b.dataset.v;
     g.querySelectorAll("button").forEach((x) => x.classList.toggle("on", +x.dataset.v <= +b.dataset.v));
+    (g.closest(".acrit, .crit") || g).classList.remove("miss");
     live();
   }));
+  // Every box is required for the reviewer: mark what is missing, jump to the first one, send nothing.
+  view.querySelectorAll("textarea[required]").forEach((t) => t.addEventListener("input", () => t.classList.remove("miss")));
+  view.querySelectorAll('input[name="dec"]').forEach((r) => r.addEventListener("change", () => $(".decs", view)?.classList.remove("miss")));
+  const check = () => {
+    const dec = view.querySelector('input[name="dec"]:checked');
+    const miss = [];
+    view.querySelectorAll(".rate[data-c]").forEach((g) => { if (!scores[g.dataset.c]) { const row = g.closest(".acrit, .crit") || g; row.classList.add("miss"); miss.push(row); } });
+    view.querySelectorAll("textarea[required]").forEach((t) => { if (t.value.trim().length < 2) { t.classList.add("miss"); miss.push(t); } });
+    if (!perf && !dec) { const d = $(".decs", view); d?.classList.add("miss"); if (d) miss.push(d); }
+    if (miss.length) {
+      miss.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+      miss[0].scrollIntoView({ behavior: "smooth", block: "center" });
+      $("#serr").textContent = `باقي ${miss.length} خانة — كل الخانات مطلوبة / ${miss.length} missing — all fields are required`;
+      return false;
+    }
+    return true;
+  };
   wireSign((body) => {
     const dec = view.querySelector('input[name="dec"]:checked');
     return { ...body, scores, decision: perf ? null : dec?.value, decision_note: perf ? "" : $("#note").value, comment: $("#cmt")?.value || "", notes: accor ? notesFrom() : null };
@@ -117,7 +135,7 @@ function managerForm(d) {
       <a class="btn ghost" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(msg)}">واتساب</a>
       <a class="btn ghost" href="${esc(link)}">✍️ يوقّع الموظف الحين</a></div></div>`;
     $("#cp").onclick = () => { navigator.clipboard?.writeText(link); $("#cp").textContent = "✔ تم النسخ"; };
-  });
+  }, check);
 }
 
 function employeeForm(d) {
@@ -140,7 +158,7 @@ function employeeForm(d) {
   }, () => done("شكرًا — تم التوقيع / Thank you, signed"));
 }
 
-function wireSign(build, after) {
+function wireSign(build, after, check) {
   const pad = sigPad($("#sig"), (has) => { $("#sigph").style.display = has ? "none" : ""; });
   $("#sclear").onclick = () => pad.clear();
   $("#supl").onchange = async (ev) => {
@@ -149,6 +167,7 @@ function wireSign(build, after) {
   };
   $("#ssend").onclick = async () => {
     const err = $("#serr"); err.textContent = "";
+    if (check && !check()) return;
     if (!$("#sname").value.trim()) return (err.textContent = "اكتب اسمك");
     if (pad.empty()) return (err.textContent = "التوقيع مطلوب — وقّع في المربع");
     const body = build({ token: tok, name: $("#sname").value.trim(), sig: pad.get() });
