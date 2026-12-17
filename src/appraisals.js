@@ -3,7 +3,7 @@
 import { getDb } from "./db.js";
 import { toTrash } from "./trash.js";
 import { APR_EDIT } from "./auth.js";
-import { CRITERIA_SETS, defaultSetFor, totalWeight } from "../public/js/appraisal-criteria.js";
+import { CRITERIA_SETS, defaultSetFor, totalWeight, isAccor } from "../public/js/appraisal-criteria.js";
 
 // Legacy criteria (weights total 70) — kept for appraisals created before department-specific sets.
 export const CRITERIA = [
@@ -157,13 +157,20 @@ export async function signRoute(req, env, audit) {
     const decision = perf ? null : String(body.decision || "");
     if (!perf && !DECISIONS.includes(decision)) return json({ error: "اختر قرار تجديد العقد" }, 400);
     const note = perf ? null : String(body.decision_note || "").trim().slice(0, 1000) || null;
-    if (!perf && decision !== "renew" && !note) return json({ error: "اكتب السبب/الشروط" }, 400);
+    // Owner request: every box the reviewer sees is required (each competency's comment, overall comment,
+    // «support required», «short-term goals», and the renewal note for every decision).
+    const notes = cleanNotes(body.notes, list) || {};
+    const filled = (v) => String(v || "").trim().length >= 2;
+    const missing = isAccor(list) ? [...list.map((c) => c.id), "support", "goals"].filter((k) => !filled(notes[k])) : [];
+    if (!filled(comment)) missing.push("comment");
+    if (!perf && !filled(note)) missing.push("decision_note");
+    if (missing.length) return json({ error: "كل الخانات مطلوبة — اكتب تعليقك في كل خانة / All fields are required", missing }, 400);
     const tok = token();
     await db.query(
       `UPDATE appraisals SET scores = $1, total = $2, grade = $3, decision = $4, decision_note = $5, manager_comment = $6,
          manager_name = $7, manager_sig = $8, manager_signed_at = now(), status = $12, token_emp = $9,
          expires_at = now() + interval '30 days', manager_notes = $11 WHERE id = $10`,
-      [JSON.stringify(scores), tot.pct, tot.grade, decision, note, comment, name, sig, tok, a.id, JSON.stringify(cleanNotes(body.notes, list)), perf ? "completed" : "employee"]
+      [JSON.stringify(scores), tot.pct, tot.grade, decision, note, comment, name, sig, tok, a.id, JSON.stringify(Object.keys(notes).length ? notes : null), perf ? "completed" : "employee"]
     );
     await audit(env, { id: "sign", name: `${name} (مدير)` }, "manager_sign", "appraisals", a.id, { pct: tot.pct, decision });
     return json({ ok: true, next: "employee", employee_token: tok, optional: perf });
