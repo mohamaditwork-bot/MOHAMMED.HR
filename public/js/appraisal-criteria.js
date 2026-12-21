@@ -155,6 +155,46 @@ export const CRITERIA_SETS = {
       ATT,
     ],
   },
+  // Engineering job forms (one manager for the department); technicians keep «engineering» above. Equal weights.
+  hse: {
+    ar: "السلامة والصحة المهنية", en: "HSE",
+    criteria: [
+      { id: "inspections", ar: "الجولات التفتيشية وتقييم المخاطر", en: "Inspections & risk assessment", w: 12.5 },
+      { id: "fire_readiness", ar: "جاهزية معدات الإطفاء والإنذار", en: "Fire fighting & alarm readiness", w: 12.5 },
+      { id: "emergency", ar: "الاستجابة للطوارئ وتمارين الإخلاء", en: "Emergency response & evacuation drills", w: 12.5 },
+      { id: "ptw", ar: "تصاريح العمل وسلامة المقاولين", en: "Permit to work & contractor safety", w: 12.5 },
+      { id: "incidents", ar: "التحقيق في الحوادث والإبلاغ", en: "Incident investigation & reporting", w: 12.5 },
+      { id: "awareness", ar: "التوعية والتدريب", en: "Safety awareness & training", w: 12.5 },
+      { id: "compliance", ar: "التوثيق والامتثال", en: "Documentation & compliance", w: 12.5 },
+      { ...ATT, w: 12.5 },
+    ],
+  },
+  shift_engineer: {
+    ar: "مهندس الوردية", en: "Shift Engineer",
+    criteria: [
+      { id: "systems", ar: "تشغيل ومراقبة الأنظمة الرئيسية", en: "Operation & monitoring of main systems", w: 12.5 },
+      { id: "breakdown", ar: "الاستجابة للأعطال والطوارئ", en: "Breakdown & emergency response", w: 12.5 },
+      { id: "preventive", ar: "تنفيذ الصيانة الوقائية وفق الجدول", en: "Preventive maintenance on schedule", w: 12.5 },
+      { id: "safety", ar: "الالتزام بإجراءات السلامة وتصاريح العمل", en: "Safety procedures, PTW & LOTO", w: 12.5 },
+      { id: "shift_log", ar: "سجل الوردية والتسليم والتسلم", en: "Shift log & handover", w: 12.5 },
+      { id: "energy", ar: "ترشيد الطاقة والمياه", en: "Energy & water saving", w: 12.5 },
+      { id: "work_orders", ar: "متابعة البلاغات وأعمال المقاولين", en: "Work orders & contractor follow-up", w: 12.5 },
+      { ...ATT, w: 12.5 },
+    ],
+  },
+  maint_supervisor: {
+    ar: "مشرف الصيانة", en: "Maintenance Supervisor",
+    criteria: [
+      { id: "work_quality", ar: "الإشراف على جودة الأعمال الفنية", en: "Supervision of work quality", w: 12.5 },
+      { id: "dispatch", ar: "توزيع البلاغات ومتابعة إغلاقها", en: "Work order dispatch & closure", w: 12.5 },
+      { id: "pm_followup", ar: "متابعة تنفيذ خطة الصيانة الوقائية", en: "Preventive maintenance follow-up", w: 12.5 },
+      { id: "team_safety", ar: "تطبيق السلامة على الفريق وتصاريح العمل", en: "Team safety & permit to work", w: 12.5 },
+      { id: "areas_quality", ar: "جودة الغرف والمناطق العامة", en: "Rooms & public areas quality", w: 12.5 },
+      { id: "energy", ar: "ترشيد الطاقة والتكاليف", en: "Energy & cost awareness", w: 12.5 },
+      { id: "spares", ar: "إدارة قطع الغيار وتوثيق الأعمال", en: "Spare parts & job documentation", w: 12.5 },
+      { ...ATT, w: 12.5 },
+    ],
+  },
   security: {
     ar: "الأمن والسلامة", en: "Security & Safety",
     criteria: [
@@ -247,17 +287,27 @@ export const CRITERIA_SETS = {
 
 const norm = (s) => String(s || "").toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").trim();
 
-// Department first, then job-title keywords; "general" when nothing fits.
+// Engineering job forms by title: HSE, then supervisors, then engineers (not the chief); null = technician form.
+const HSE_WORDS = ["hse", "health & safety", "health and safety", "occupational", "صحة وسلامة", "سلامة وصحة", "السلامة والصحة", "الصحة والسلامة"];
+function engRole(j, has) {
+  if (has(j, ...HSE_WORDS)) return "hse";
+  if (has(j, "supervisor", "مشرف", "assistant chief")) return "maint_supervisor";
+  if (has(j, "engineer", "مهندس") && !has(j, "chief", "director", "رئيس", "مدير")) return "shift_engineer";
+  return null;
+}
+
+// HSE titles first (any department), then department, then job-title keywords; "general" when nothing fits.
 export function setFor(department, jobTitle) {
   const d = norm(department), j = norm(jobTitle);
   const has = (s, ...words) => words.some((w) => s.includes(norm(w)));
+  if (has(j, ...HSE_WORDS)) return "hse";
   if (has(d, "ستيوارد", "steward")) return "stewarding";
   if (has(d, "مطبخ", "kitchen", "pastry", "حلويات") || d === "kit") return "kitchen";
   if (has(d, "اغذيه", "مشروبات", "f&b", "food", "restaurant", "مطعم")) return has(j, "chef", "cook", "commis", "طاهي", "طباخ") ? "kitchen" : "fb_service";
   if (has(d, "حجوزات", "reservation")) return "reservations";
   if (has(d, "مكتب الامامي", "استقبال", "front office", "concierge") || d === "fo") return "front_office";
   if (has(d, "تدبير", "housekeeping", "مغسله", "laundry") || d === "hk") return "housekeeping";
-  if (has(d, "صيانه", "engineering", "maintenance") || d === "pom" || d === "eng") return "engineering";
+  if (has(d, "صيانه", "engineering", "maintenance") || d === "pom" || d === "eng") return engRole(j, has) || "engineering";
   if (has(d, "امن", "سلامه", "security")) return "security";
   if (has(d, "مبيعات", "تسويق", "sales", "marketing", "revenue")) return "sales";
   if (has(d, "ماليه", "مشتريات", "finance", "account", "purchas")) return "finance";
@@ -282,7 +332,7 @@ const INTERNAL_FOCUS = AC("internal_focus", "business", "التركيز على �
   "Places colleagues and the departments they serve at the heart of their work, making their needs a primary focus in fulfilling responsibilities and resolving issues — because it shapes the Guest experience.",
   ["يستجيب لطلبات الأقسام الأخرى بسرعة ويتابعها حتى تُنجز", "يلتزم بالجودة والمواعيد المتفق عليها في عمله للآخرين", "يتواصل بوضوح عن حالة الطلبات والمشكلات ويقترح حلولًا", "يفهم كيف يؤثر عمله على تجربة الضيف ويتصرف على هذا الأساس"],
   ["Responds quickly to requests from other departments and follows them through to completion", "Delivers the agreed quality and timelines in the work they do for others", "Communicates clearly on request status and issues, and proposes solutions", "Understands how their work affects the Guest experience and acts accordingly"]);
-export const BACK_OF_HOUSE = new Set(["kitchen", "stewarding", "engineering", "finance", "hr", "it"]);
+export const BACK_OF_HOUSE = new Set(["kitchen", "stewarding", "engineering", "hse", "shift_engineer", "maint_supervisor", "finance", "hr", "it"]);
 const DUPLICATES = new Set(["teamwork", "initiative", "communication", "guest", "internal"]); // already covered by Accor
 for (const [key, set] of Object.entries(CRITERIA_SETS)) {
   if (set.accor) continue;

@@ -62,3 +62,8 @@
 
 /* English lines inside the Arabic Accor form: their own direction, right-aligned under the Arabic. */
 small.en { display: block; text-align: right; unicode-bidi: isolate; }
+
+/* Required reviewer boxes: a red star on the label; what is missing on «sign» gets a red mark until filled. */
+.lbl .req { color: #c0392b; }
+textarea.miss { border-color: #c0392b !important; background: #fff5f5; box-shadow: 0 0 0 2px rgba(192, 57, 43, .15); }
+.acrit.miss .rate, .crit.miss .rate, .decs.miss { outline: 2px solid #c0392b; outline-offset: 3px; border-radius: 8px; }

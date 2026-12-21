@@ -2571,7 +2571,18 @@ function newAppraisal(empId, pre = {}) {
     const extra = (c) => (s.accor ? ` <span class="muted small">— ${esc(ACCOR_GROUPS[c.group]?.[L() === "en" ? 1 : 0] || "")} • ★1–4</span>` : ` <span class="muted small">(${c.w})</span>`);
     $("#aCrit", m.root).innerHTML = `<b>${esc(t("apr.crit"))}</b><ol>${s.criteria.map((c) => `<li>${esc(L() === "en" ? c.en : c.ar)}${extra(c)}</li>`).join("")}</ol>`;
   };
-  const autoSet = () => { const e = EMP.get(+empSel.value); sel.value = e ? defaultSetFor(e.department, e.job_title) : "accor"; showCrit(); };
+  // The manager (and title) of the department's latest appraisal is filled in, unless HR typed their own.
+  const mIn = $('[name="manager_name"]', m.root), tIn = $('[name="manager_title"]', m.root);
+  let autoM = "", autoT = "";
+  const deptMgr = (dept) => (D.appraisals || []).filter((a) => a.manager_name && dept && EMP.get(a.employee_id)?.department === dept)
+    .sort((x, y) => String(y.created_at || "").localeCompare(String(x.created_at || "")) || y.id - x.id)[0];
+  const autoMgr = (e) => {
+    const last = e && deptMgr(e.department);
+    if (!last || (mIn.value.trim() && mIn.value !== autoM)) return;
+    mIn.value = autoM = last.manager_name;
+    if (!tIn.value.trim() || tIn.value === autoT) tIn.value = autoT = last.manager_title || "";
+  };
+  const autoSet = () => { const e = EMP.get(+empSel.value); sel.value = e ? defaultSetFor(e.department, e.job_title) : "accor"; showCrit(); autoMgr(e); };
   empSel.addEventListener("change", autoSet);
   sel.addEventListener("change", showCrit);
   autoSet();

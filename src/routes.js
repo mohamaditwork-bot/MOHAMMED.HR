@@ -422,6 +422,28 @@ export async function getSettings(env) {
       await env.HR.put("settings", JSON.stringify(s));
     } catch (e) { console.error("rev 20 update failed", e); }
   }
+  // rev 21 (owner request): engineering job forms (HSE, shift engineer, maintenance supervisor). Appraisals still
+  // waiting for the manager, not rated yet, move to the employee's job form; the signing links stay the same.
+  if ((s.settings_rev || 0) < 21) {
+    try {
+      const db = await getDb(env);
+      const NEW = new Set(["accor_hse", "accor_shift_engineer", "accor_maint_supervisor"]);
+      const rows = await db.query(
+        `SELECT a.id, e.department, e.job_title FROM appraisals a JOIN employees e ON e.id = a.employee_id
+          WHERE a.status = 'manager' AND a.scores IS NULL AND a.criteria_set IN ('accor_engineering', 'accor_security', 'accor_general')`);
+      let moved = 0;
+      for (const a of rows) {
+        const key = defaultSetFor(a.department, a.job_title);
+        if (!NEW.has(key)) continue;
+        await db.query("UPDATE appraisals SET criteria = $1, criteria_set = $2 WHERE id = $3 AND status = 'manager' AND scores IS NULL",
+          [JSON.stringify(CRITERIA_SETS[key].criteria), key, a.id]);
+        moved++;
+      }
+      if (moved) await audit(env, { name: "النظام" }, "apr_forms", "appraisals", null, { moved });
+      s = { ...s, settings_rev: 21 };
+      await env.HR.put("settings", JSON.stringify(s));
+    } catch (e) { console.error("rev 21 update failed", e); }
+  }
   return { ...DEFAULT_SETTINGS, ...s };
 }
 
