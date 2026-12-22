@@ -444,6 +444,26 @@ export async function getSettings(env) {
       await env.HR.put("settings", JSON.stringify(s));
     } catch (e) { console.error("rev 21 update failed", e); }
   }
+  // rev 22 (owner request): safety titles in engineering («Safety Agent», «Safety Supervisor») use the HSE form.
+  // Their appraisals still waiting for the manager, not rated yet, move to it; the signing links stay the same.
+  if ((s.settings_rev || 0) < 22) {
+    try {
+      const db = await getDb(env);
+      const rows = await db.query(
+        `SELECT a.id, e.department, e.job_title FROM appraisals a JOIN employees e ON e.id = a.employee_id
+          WHERE a.status = 'manager' AND a.scores IS NULL AND a.criteria_set IN ('accor_engineering', 'accor_maint_supervisor')`);
+      let moved = 0;
+      for (const a of rows) {
+        if (defaultSetFor(a.department, a.job_title) !== "accor_hse") continue;
+        await db.query("UPDATE appraisals SET criteria = $1, criteria_set = 'accor_hse' WHERE id = $2 AND status = 'manager' AND scores IS NULL",
+          [JSON.stringify(CRITERIA_SETS.accor_hse.criteria), a.id]);
+        moved++;
+      }
+      if (moved) await audit(env, { name: "النظام" }, "apr_forms", "appraisals", null, { moved });
+      s = { ...s, settings_rev: 22 };
+      await env.HR.put("settings", JSON.stringify(s));
+    } catch (e) { console.error("rev 22 update failed", e); }
+  }
   return { ...DEFAULT_SETTINGS, ...s };
 }
 
