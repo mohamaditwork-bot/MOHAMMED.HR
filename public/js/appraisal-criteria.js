@@ -287,10 +287,11 @@ export const CRITERIA_SETS = {
 
 const norm = (s) => String(s || "").toLowerCase().replace(/[أإآ]/g, "ا").replace(/ة/g, "ه").replace(/ى/g, "ي").trim();
 
-// Engineering job forms by title: HSE, then supervisors, then engineers (not the chief); null = technician form.
+// Engineering job forms by title: HSE (and safety titles here, e.g. «Safety Agent / Supervisor»), then supervisors,
+// then engineers (not the chief); null = technician form.
 const HSE_WORDS = ["hse", "health & safety", "health and safety", "occupational", "صحة وسلامة", "سلامة وصحة", "السلامة والصحة", "الصحة والسلامة"];
 function engRole(j, has) {
-  if (has(j, ...HSE_WORDS)) return "hse";
+  if (has(j, ...HSE_WORDS) || has(j, "safety", "سلامه")) return "hse";
   if (has(j, "supervisor", "مشرف", "assistant chief")) return "maint_supervisor";
   if (has(j, "engineer", "مهندس") && !has(j, "chief", "director", "رئيس", "مدير")) return "shift_engineer";
   return null;
