@@ -405,6 +405,17 @@ H.casual = async (db, wb) => {
       out.push(`➖ غادر وانشال من النظام (محفوظ في السلة): ${nm(e)} (${w.iqama})${w.reason ? " — " + w.reason : ""}`);
     }
   }
+  // The list is the whole contractor labour: workers here who are not on it are taken off, so the count matches
+  // the file. Transferred staff (منقولين / طرف ثالث — Master «Third Parti») are not on this list and stay.
+  const laborNow = (await db.query("SELECT id, id_no, kind, status, company, name_ar, name_en FROM employees WHERE kind = 'labor' AND status <> 'left'"))
+    .filter((e) => !/^(منقولين|طرف ثالث)/.test(String(e.company || "")));
+  const sync = await syncToList(db, map, laborNow, (id) => stillActive.has(id), active.length, "Casual", "مو موجود في كشف Casual", async (e) => {
+    if (activeNames.has(nameKey(e.name_en)) || activeNames.has(nameKey(e.name_ar))) return `⚠️ ${nm(e)} (${e.id_no}) مو في كشف Casual برقم إقامته بس اسمه موجود — ما انشال، تأكد من رقم إقامته`;
+    if ((await db.query("SELECT 1 FROM documents WHERE employee_id = $1 AND details->>'manual' = 'true' LIMIT 1", [e.id])).length) return `⚠️ ${nm(e)} (${e.id_no}) مو في كشف Casual بس عنده وثيقة مؤكدة حديثًا — ما انشال`;
+    return null;
+  });
+  out.push(...sync.out);
+  gone += sync.removed;
   return { summary: `${active.length} على رأس العمل • ${added} جديد • ${updated} محدّث • ${gone} غادروا`, changes: out };
 };
 
@@ -604,6 +615,32 @@ async function leftBefore(db, id, contractDate) {
   return last && (!contractDate || contractDate <= last) ? last : null;
 }
 
+// Bring the system in line with a full list (Master «Active», the Casual list): of `people` (the records the
+// list covers), those not on it left without being written in a leavers sheet — taken off (bin + leavers record,
+// not «left_ids», so a later file can add them again). `listed` is how many the file lists: when it is well short
+// of what the system holds (a filtered or partial file) nobody is removed. `hold(e)` returns a note to keep someone.
+async function syncToList(db, map, people, onList, listed, label, why, hold) {
+  const out = [];
+  const off = people.filter((e) => e.id_no && !onList(e.id_no));
+  let removed = 0;
+  if (off.length && listed < people.length * 0.8) {
+    out.push(`⚠️ ملف ${label} فيه ${listed} بس والنظام فيه ${people.length} — ما شلت أحد، تأكد إن الملف كامل`);
+    off.length = 0;
+  }
+  for (const e of off) {
+    const note = hold ? await hold(e) : null;
+    if (note) { out.push(note); continue; }
+    await noteLeaver(db, e.id, why);
+    await toTrash(db, "employees", e.id, { name: `ملف ${label} — مو موجود في الملف` });
+    await db.query("DELETE FROM employees WHERE id = $1", [e.id]);
+    map.delete(e.id_no);
+    removed++;
+    out.push(`➖ ${nm(e)} (${e.id_no}) مو موجود في ${label} — انشال (محفوظ في السلة)`);
+  }
+  for (const e of people.filter((x) => !x.id_no)) out.push(`⚠️ ${nm(e)} بدون رقم هوية — ما ينطابق مع ${label}، كمّل بياناته أو شيله`);
+  return { out, removed };
+}
+
 async function upsertPerson(db, map, kind, f, out, stat) {
   const id = f.id_no;
   const e = map.get(id);
@@ -793,11 +830,13 @@ H.master = async (db, wb) => {
   }
   // Permanent leavers
   const pl = sheetBy(wb, /permenant leavers|permanent leavers/i);
+  const notice = new Set();
   if (pl) for (const g of sheetTable(pl, /^employee id$/i)) {
     const id = nid(g(/^national id/));
     const last = xdate(g(/^last working/));
     // Still working out the notice period: stays until the last working day, flagged as not renewed.
     if (id && last && last > today && !keep.has(id)) {
+      notice.add(id);
       const e = map.get(id);
       const note = txt(g(/^notes?$/));
       const why = `فترة إشعار — آخر يوم عمل ${last}${note ? ` — ${note}` : ""}`;
@@ -857,6 +896,14 @@ H.master = async (db, wb) => {
   if (cl) for (const r of sheetRows(cl)) {
     const id = r.map(nid).find(Boolean);
     if (id) await removeLeaver(db, map, id, "عامل مؤقت غادر", out, stat, keep);
+  }
+  // The Master file is the whole staff list: staff here who are nowhere in it (not Active, not Third Parti, not a
+  // leaver in notice) are taken off, so the count matches the file.
+  if (active) {
+    const staffNow = await db.query("SELECT id, id_no, kind, status, company, name_ar, name_en FROM employees WHERE kind = 'staff' AND status <> 'left'");
+    const r = await syncToList(db, map, staffNow, (id) => keep.has(id) || notice.has(id), nActive, "Master", "مو موجود في ملف Master");
+    out.push(...r.out);
+    stat.removed += r.removed;
   }
   out.push(await masterLeavers(db, wb, keep, lastDay));
   return {
