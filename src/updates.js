@@ -65,7 +65,8 @@ function table(ws, must) {
 
 const TYPES = [
   { key: "main", label: "ملف الموظفين والعمالة الرئيسي", test: (names) => names.includes("بيانات الموظفين") },
-  { key: "master", label: "ملف البيانات الرئيسي (Master Data)", test: (names) => names.some((n) => /^active$/i.test(n.trim())) && names.some((n) => /^casual$/i.test(n.trim())) },
+  // Casual workers now come in their own file, so a Master may hold only Active / Third Parti / Permenant Leavers.
+  { key: "master", label: "ملف البيانات الرئيسي (Master Data)", test: (names) => names.some((n) => /^active$/i.test(n.trim())) && names.some((n) => /^casual$|perm[ae]n[ae]nt leavers|^third/i.test(n.trim())) },
   { key: "gosi_left", label: "التأمينات — المشتركين غير النشطين", test: (names, hdr) => names.some((n) => /المشتركين غير النشطين/.test(n)) || (hdr.includes("الاجر الخاضع للاشتراك") && hdr.includes("تاريخ المغادرة")) },
   { key: "gosi", label: "التأمينات — المشتركين النشطين", test: (names, hdr) => names.some((n) => /المشتركين النشطين/.test(n) && !/غير/.test(n)) || hdr.includes("الاجر الخاضع للاشتراك") },
   { key: "fixes", label: "تصحيحات يدوية", test: (names, hdr) => names.some((n) => n.trim() === "تصحيحات") || (hdr.includes("الإجراء") && hdr.includes("رقم الهوية")) },
@@ -149,6 +150,7 @@ H.contracts = async (db, wb) => {
   const out = [];
   let ok = 0;
   for (const [id, list] of by) {
+    let gone = null;
     const active = list.find((x) => txt(x["Contract status"]) === "ساري");
     const e = map.get(id);
     if (e && e.kind === "staff" && e.status !== "left") {
@@ -160,6 +162,10 @@ H.contracts = async (db, wb) => {
       }
     } else if (active && !e && (await removedByHand(db, id))) {
       out.push(`⏭ ${txt(active["Employee name"])} (${id}) عقده ساري في قوى بس سبق وانشال يدويًا (غادر) — تأكد من إنهاء عقده في قوى`);
+    } else if (active && !e && (gone = await leftBefore(db, id, anyDate(active["Created at"])))) {
+      // In the leavers record (Master «Permenant Leavers») and this contract is older than the last working day:
+      // the contract was never ended in Qiwa — not a new hire. A contract made after leaving is a real rehire.
+      out.push(`⏭ ${txt(active["Employee name"])} (${id}) غادر (آخر يوم ${gone}) وعقده لسا ساري في قوى — أنهِ عقده في قوى، ما انضاف`);
     } else if (active && !e) {
       // New hire: an active Qiwa contract but not in the system yet → add as staff right away.
       const name = txt(active["Employee name"]) || id;
@@ -382,6 +388,8 @@ H.casual = async (db, wb) => {
   const activeNames = new Set(active.map((w) => nameKey(w.name)));
   for (const w of left) {
     const e = w.iqama && !stillActive.has(w.iqama) && map.get(w.iqama);
+    // Left the casual list because they became permanent staff (Master Data «Active»): not a leaver.
+    if (e && e.kind === "staff" && e.status !== "left") { out.push(`↪ ${nm(e)} (${w.iqama}) في ورقة مغادري Casual بس صار موظف دائم — ما انشال`); continue; }
     if (e && e.status !== "left") {
       // Same name still on the current list (often with a mistyped iqama), or a document confirmed by hand
       // (e.g. a renewed Ajeer): the leavers sheet is older than that — keep them and say so.
@@ -589,6 +597,13 @@ async function removedByHand(db, id) {
   return r.length > 0;
 }
 
+// Last working day of a recorded leaver when the given contract date is on or before it (else null).
+async function leftBefore(db, id, contractDate) {
+  const r = (await db.query("SELECT last_day FROM leavers WHERE id_no = $1 AND last_day IS NOT NULL ORDER BY last_day DESC LIMIT 1", [id]))[0];
+  const last = anyDate(r?.last_day);
+  return last && (!contractDate || contractDate <= last) ? last : null;
+}
+
 async function upsertPerson(db, map, kind, f, out, stat) {
   const id = f.id_no;
   const e = map.get(id);
@@ -760,7 +775,20 @@ H.master = async (db, wb) => {
   if (active) for (const g of sheetTable(active, /^employee id$/i)) {
     const f = staffRow(g);
     if (!f.id_no) continue;
-    await upsertPerson(db, map, "staff", f, out, stat);
+    const e = await upsertPerson(db, map, "staff", f, out, stat);
+    // A casual worker now on the permanent list moved to the hotel's sponsorship: staff from now on, and the
+    // Ajeer permit (contractor labor only) goes. Someone marked «منقول» by hand keeps that label.
+    if (e && e.kind === "labor") {
+      const co = (await db.query("SELECT company FROM employees WHERE id = $1", [e.id]))[0]?.company || "";
+      if (!/^(منقولين|طرف ثالث)/.test(co)) {
+        // The hotel's joining date and department come from the Master row (the casual list had its own).
+        await db.query("UPDATE employees SET kind = 'staff', company = NULL, join_date = COALESCE($2, join_date), department = COALESCE($3, department), sector = COALESCE($4, sector), updated_at = now() WHERE id = $1",
+          [e.id, f.join_date || null, f.department || null, f.sector || null]);
+        await db.query("DELETE FROM documents WHERE employee_id = $1 AND doc_type = 'ajeer'", [e.id]);
+        e.kind = "staff";
+        out.push(`↪ ${nm(e)} (${f.id_no}) انتقل من العمالة المؤقتة (${co || "Casual"}) إلى موظف دائم`);
+      }
+    }
     nActive++;
   }
   // Permanent leavers
