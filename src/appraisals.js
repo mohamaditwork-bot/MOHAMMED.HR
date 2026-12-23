@@ -215,14 +215,21 @@ export async function appraisalsRoute(req, env, user, audit) {
     }
     const rows = await db.query(
       `SELECT id, employee_id, period, manager_name, manager_title, status, total, grade, decision, decision_note, employee_wish, purpose, criteria_set,
-              manager_signed_at, employee_signed_at, hr_name, hr_signed_at, token_mgr, token_emp, expires_at, created_by, created_at
+              manager_signed_at, employee_signed_at, hr_name, hr_signed_at, zipped_at, token_mgr, token_emp, expires_at, created_by, created_at
          FROM appraisals ORDER BY created_at DESC`);
     // Signing links act as signatures — only people who may edit see them.
     if (!APR_EDIT.has(user.role)) for (const r of rows) { r.token_mgr = null; r.token_emp = null; }
-    return json({ rows: rows.map((r) => ({ ...r, manager_signed_at: iso(r.manager_signed_at), employee_signed_at: iso(r.employee_signed_at), hr_signed_at: iso(r.hr_signed_at), expires_at: iso(r.expires_at), created_at: iso(r.created_at) })) });
+    return json({ rows: rows.map((r) => ({ ...r, manager_signed_at: iso(r.manager_signed_at), employee_signed_at: iso(r.employee_signed_at), hr_signed_at: iso(r.hr_signed_at), zipped_at: iso(r.zipped_at), expires_at: iso(r.expires_at), created_at: iso(r.created_at) })) });
   }
   const body = await req.json().catch(() => null);
   if (!body) return json({ error: "بيانات غير صحيحة" }, 400);
+  if (req.method === "POST" && Array.isArray(body.zipped)) {
+    // Approved appraisals the user downloaded in a ZIP (or already had): the «new only» ZIP skips them next time.
+    const ids = body.zipped.map((x) => parseInt(x, 10)).filter((x) => x > 0).slice(0, 5000);
+    const r = ids.length ? await db.query("UPDATE appraisals SET zipped_at = now() WHERE id = ANY($1::int[]) AND zipped_at IS NULL AND hr_signed_at IS NOT NULL RETURNING id", [ids]) : [];
+    if (r.length) await audit(env, user, "zip", "appraisals", null, { n: r.length });
+    return json({ ok: true, n: r.length });
+  }
   if (req.method === "POST") {
     const emp = parseInt(body.employee_id, 10);
     if (!emp) return json({ error: "اختر الموظف" }, 400);

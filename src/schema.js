@@ -235,6 +235,8 @@ ALTER TABLE appraisals ADD COLUMN IF NOT EXISTS criteria_set text;
 ALTER TABLE appraisals ADD COLUMN IF NOT EXISTS employee_wish text;
 ALTER TABLE appraisals ADD COLUMN IF NOT EXISTS manager_notes jsonb;
 ALTER TABLE appraisals ADD COLUMN IF NOT EXISTS employee_notes jsonb;
+-- When the appraisal went into a downloaded ZIP (or HR marked it as already had): «new only» skips it.
+ALTER TABLE appraisals ADD COLUMN IF NOT EXISTS zipped_at timestamptz;
 ALTER TABLE employees ADD COLUMN IF NOT EXISTS room text;
 ALTER TABLE employees ADD COLUMN IF NOT EXISTS room_type text;
 CREATE TABLE IF NOT EXISTS housing (
