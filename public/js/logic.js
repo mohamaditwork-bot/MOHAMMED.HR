@@ -85,6 +85,103 @@ export function buildAlerts(employees, documents, settings = DEFAULT_SETTINGS, t
   return out.sort((a, b) => rank(a) - rank(b) || ajeer(a) - ajeer(b) || a.days - b.days);
 }
 
+// ---------- Residence (iqama) + work-permit renewal plan ----------
+// HR rule: renew the iqama and the work permit together, only for the time left on the employee's
+// contract (3/6/9/12 months), so both end with the contract. Example: 90 days left → 3 months of each.
+// 3 months when there is no contract date, or when the contract ends first and its renewal is not
+// signed yet; nothing for a leaver whose contract ends before the iqama.
+export const PLAN_STEPS = [3, 6, 9, 12];
+const PLAN_TYPES = new Set(["iqama", "work_permit", "health", "contract"]);
+function addDaysIso(iso, n) {
+  const d = new Date(iso + "T00:00:00Z");
+  d.setUTCDate(d.getUTCDate() + n);
+  return d.toISOString().slice(0, 10);
+}
+// Same day n months later (end of month when that day does not exist).
+export function addMonths(iso, n) {
+  const d = new Date(iso + "T00:00:00Z"), day = d.getUTCDate();
+  d.setUTCDate(1);
+  d.setUTCMonth(d.getUTCMonth() + n);
+  d.setUTCDate(Math.min(day, new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 0)).getUTCDate()));
+  return d.toISOString().slice(0, 10);
+}
+const dayDiff = (a, b) => Math.round((Date.parse(a + "T00:00:00Z") - Date.parse(b + "T00:00:00Z")) / DAY);
+
+// Estimated contract end when no contract date is on file: yearly terms from the joining date.
+export function estContractEnd(joinDate, todayIso) {
+  const j = toISO(joinDate);
+  if (!j || !todayIso) return null;
+  let end = addDaysIso(addYears(j, 1), -1);
+  while (end < todayIso) end = addDaysIso(addYears(addDaysIso(end, 1), 1), -1);
+  return end;
+}
+
+// Who needs an iqama / work-permit renewal within `days` (default 50) and for how long; plus health
+// certificates in the same window. Returns { rows, health, days, today }.
+export function residencyPlan(employees, documents, { settings = DEFAULT_SETTINGS, today = todayUTC(), appraisals = [], attachments = [], days } = {}) {
+  const win = Number(days ?? settings?.plan_days) || 50;
+  const todayIso = new Date(today).toISOString().slice(0, 10);
+  const latest = new Map();
+  for (const d of documents) {
+    if (!PLAN_TYPES.has(d.doc_type)) continue;
+    const k = d.employee_id + "|" + d.doc_type, cur = latest.get(k);
+    if (!cur || (toISO(d.expiry_date) || "") > (toISO(cur.expiry_date) || "")) latest.set(k, d);
+  }
+  const rows = [], health = [];
+  for (const e of employees) {
+    if (!e || e.status === "left") continue;
+    const get = (t) => latest.get(e.id + "|" + t);
+    const h = get("health");
+    if (h && docApplies(e, "health") && laborTracks(e, "health")) {
+      const s = docStatus(h, settings, today);
+      if (s.expiry && s.days <= win) health.push({ employee: e, doc: h, ...s });
+    }
+    if (!docApplies(e, "iqama") || !laborTracks(e, "iqama")) continue;
+    const iq = get("iqama"), wp = docApplies(e, "work_permit") ? get("work_permit") : null;
+    const iqEnd = toISO(iq?.expiry_date), wpEnd = toISO(wp?.expiry_date);
+    const iqDays = daysUntil(iqEnd, today), wpDays = daysUntil(wpEnd, today);
+    if (!((iqDays != null && iqDays <= win) || (wpDays != null && wpDays <= win))) continue;
+
+    const c = get("contract"), myApr = appraisals.filter((a) => a.employee_id === e.id);
+    let cEnd = toISO(c?.expiry_date), cSrc = cEnd ? "system" : null;
+    if (!cEnd && (cEnd = estContractEnd(e.join_date, todayIso))) cSrc = "estimate";
+    const leaving = leavingReason(c || null, myApr);
+    const base = iqEnd || wpEnd;
+    let target = cEnd, months, code;
+    // Contract ends first but its renewal is already signed: it will run one more year.
+    const signed = c && cEnd && cEnd <= base && !leaving ? renewalReady(c, myApr, attachments) : null;
+    if (signed) target = addYears(cEnd, 1);
+    if (!cEnd) { months = 3; code = "no_contract"; }
+    else if (target <= base) { months = leaving ? 0 : 3; code = leaving ? "leaving" : "contract_first"; }
+    else {
+      months = PLAN_STEPS.find((m) => addMonths(base, m) >= target) ?? PLAN_STEPS[PLAN_STEPS.length - 1];
+      code = leaving ? "leaving_cover" : addMonths(base, 12) < target ? "max" : signed ? "after_renewal" : "ok";
+    }
+    const newIq = months ? addMonths(base, months) : null;
+    // Work permit: the months that bring it to the new iqama end (never more than 15 days short).
+    let wpMonths = months, newWp = null, wpCode = null;
+    if (!docApplies(e, "work_permit")) { wpMonths = null; wpCode = "not_needed"; }
+    else if (!wpEnd) wpCode = "no_permit";
+    else if (!months) wpMonths = 0;
+    else {
+      wpMonths = [0, ...PLAN_STEPS].find((m) => addMonths(wpEnd, m) >= addDaysIso(newIq, -15)) ?? PLAN_STEPS[PLAN_STEPS.length - 1];
+      newWp = wpMonths ? addMonths(wpEnd, wpMonths) : wpEnd;
+    }
+    const gapNow = iqEnd && wpEnd ? dayDiff(wpEnd, iqEnd) : null;
+    const gapNew = newIq && newWp ? dayDiff(newWp, newIq) : null;
+    if (!wpCode && gapNew != null && Math.abs(gapNew) > 15) wpCode = "gap";
+    rows.push({
+      employee: e, iqama: iq || null, iqEnd, iqDays, wp: wp || null, wpEnd, wpDays, gapNow,
+      contract: c || null, cEnd, cSrc, cDays: daysUntil(cEnd, today), leaving, signed,
+      months, newIq, wpMonths, newWp, gapNew, code, wpCode,
+    });
+  }
+  const first = (r) => Math.min(r.iqDays ?? 1e9, r.wpDays ?? 1e9);
+  rows.sort((a, b) => first(a) - first(b));
+  health.sort((a, b) => a.days - b.days);
+  return { rows, health, days: win, today: todayIso };
+}
+
 // Saudization for a list of staff employees.
 export function ratio(list) {
   const total = list.length;
