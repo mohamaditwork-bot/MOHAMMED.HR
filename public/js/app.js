@@ -2631,17 +2631,33 @@ async function appraisalsZip() {
   for (const a of all.filter(filled)) seen[key(a)] = (seen[key(a)] || 0) + 1;
   const pathOf = (a) => `${key(a)}${seen[key(a)] > 1 ? ` (AP-${a.id})` : ""}.pdf`;
   const nRen = ready.filter((a) => !perfOf(a)).length, nPerf = ready.length - nRen, nWait = all.length - ready.length;
+  // «New only»: approved appraisals that were not in an earlier downloaded ZIP (the server remembers zipped_at).
+  const fresh = ready.filter((a) => !a.zipped_at);
 
   const m = modal(`<header><h3>⬇️ ${esc(t("zip.title"))}</h3><button class="x" data-close>×</button></header>
     <div class="body">
       <p id="zMsg">${esc(t("zip.intro").replace("{n}", ready.length).replace("{r}", nRen).replace("{p}", nPerf))}${nWait ? `<br><span class="muted">${esc(t("zip.wait").replace("{n}", nWait))}</span>` : ""}</p>
       <div class="muted small" dir="auto">📁 ${esc(t("apr.k.renewal"))} / ${esc(f("department"))} / ${esc(t("zip.tree.name"))}.pdf<br>📁 ${esc(t("apr.k.perf"))} / ${esc(f("department"))} / ${esc(t("zip.tree.name"))}.pdf<br>📄 ${esc(t("zip.summary"))}.csv</div>
+      <div id="zPick" style="margin-top:12px;display:grid;gap:6px">
+        <label><input type="radio" name="zWhich" value="new" checked> ${esc(t("zip.new").replace("{n}", fresh.length))}</label>
+        <div class="small muted" style="margin-inline-start:22px">${esc(t("zip.from"))} <input class="input" type="date" id="zFrom" style="width:auto;display:inline-block;padding:2px 6px"> ${esc(t("zip.from2"))}</div>
+        <label><input type="radio" name="zWhich" value="all"> ${esc(t("zip.all").replace("{n}", ready.length))}</label>
+      </div>
       <div class="zip-prog" hidden id="zBarW"><i id="zBar"></i></div>
       <div class="small muted" id="zCur"></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button class="btn" id="zGo">⬇️ ${esc(t("zip.start"))}</button><button class="btn ghost" id="zX" data-close>${esc(t("cancel"))}</button></div>
     </div>`);
   const $m = (s) => $(s, m.root);
   $m("#zGo").onclick = async () => {
+    const onlyNew = $m('[name="zWhich"]:checked').value === "new", from = $m("#zFrom").value;
+    // With a date: approved before it are already with HR (an older ZIP) — skipped now and marked as had.
+    const had = onlyNew && from ? fresh.filter((a) => (a.hr_signed_at || "").slice(0, 10) < from) : [];
+    const list = onlyNew ? fresh.filter((a) => !had.includes(a)) : ready.slice();
+    if (!list.length) {
+      if (had.length) await api("/api/appraisals", { method: "POST", body: { zipped: had.map((a) => a.id) } }).then(refresh).catch(() => null);
+      return toast(t("zip.nonew"), "warn");
+    }
+    $m("#zPick").remove();
     $m("#zGo").remove();
     $m("#zBarW").hidden = false;
     $m("#zMsg").textContent = t("zip.working");
@@ -2651,7 +2667,6 @@ async function appraisalsZip() {
     host.setAttribute("aria-hidden", "true");
     document.body.appendChild(host);
     const files = [], status = new Map();
-    const list = all.filter(filled);
     try {
       for (let i = 0; i < list.length; i++) {
         if (!m.root.isConnected) break; // closed → cancelled
@@ -2675,7 +2690,7 @@ async function appraisalsZip() {
     }
     if (!m.root.isConnected) return toast(t("zip.cancelled"), "warn");
     const yes = t("zip.in");
-    const no = (a, s) => t(s === "err" ? "zip.out.err" : a.status === "manager" ? "zip.out.mgr" : a.status === "employee" ? "zip.out.emp" : "zip.out.hr");
+    const no = (a, s) => t(s === "err" ? "zip.out.err" : filled(a) ? "zip.out.prev" : a.status === "manager" ? "zip.out.mgr" : a.status === "employee" ? "zip.out.emp" : "zip.out.hr");
     const rows = [t("zip.cols").split("|")];
     for (const a of all) {
       const e = EMP.get(a.employee_id), s = status.get(a.id);
@@ -2685,7 +2700,7 @@ async function appraisalsZip() {
     }
     files.push({ name: `${X.safeName(t("zip.summary"))}.csv`, data: X.csv(rows) });
     const blob = X.zipStore(files);
-    const fname = `appraisals-${new Date().toISOString().slice(0, 10)}.zip`; // ASCII: some browsers drop non-Latin download names
+    const fname = `appraisals-${onlyNew ? "new-" : ""}${new Date().toISOString().slice(0, 10)}.zip`; // ASCII: some browsers drop non-Latin download names
     const failed = list.filter((a) => status.get(a.id) === "err");
     $m("#zBar").style.width = "100%";
     $m("#zCur").textContent = "";
@@ -2696,6 +2711,11 @@ async function appraisalsZip() {
     $m("#zBarW").after(again);
     $m("#zX").textContent = t("close");
     X.saveBlob(blob, fname);
+    // Remember what HR now has, so the next «new only» ZIP holds only appraisals approved after this one.
+    const got = [...list.filter((a) => status.get(a.id) === "ok"), ...had].map((a) => a.id);
+    if (got.length) api("/api/appraisals", { method: "POST", body: { zipped: got } })
+      .then(() => { const at = new Date().toISOString(); for (const a of D.appraisals || []) if (got.includes(a.id) && !a.zipped_at) a.zipped_at = at; })
+      .catch((e) => toast(e.message, true));
   };
 }
 
