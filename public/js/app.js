@@ -4,8 +4,9 @@ import { renderDoc, sigPad, GRADES, DECISIONS, STATUS as APR_STATUS } from "./ap
 import { CRITERIA_SETS, defaultSetFor, ACCOR_GROUPS } from "./appraisal-criteria.js";
 import {
   DOC_TYPES, DEFAULT_SETTINGS, docStatus, buildAlerts, ratio, groupRatio, isSaudi, saudisNeeded, ruleCoverage, leavingReason, renewalReady, docApplies, profileOnly, laborTracks,
-  deptAr, reasonAr, ATT_CODES, LEAVE_CODES, leaveSpells, spellState,
+  deptAr, reasonAr, ATT_CODES, LEAVE_CODES, leaveSpells, spellState, residencyPlan,
 } from "./logic.js";
+import { residencyWorkbook } from "./residency.js";
 
 // ================= helpers =================
 const $ = (s, el = document) => el.querySelector(s);
@@ -1497,10 +1498,11 @@ PAGES.documents = () => {
   const bad = (k) => rows.filter((r) => groupOf(r.e) === k && (r.s.status === "expired" || r.s.status === "near")).length;
   const tabs = laborOnly() ? ["labor"] : ["staff", "labor"];
   $("#view").innerHTML = head(t("p.documents"), `${t("set.iqama")} ${st.iqama} • ${t("set.contracts")} ${st.contracts} • ${t("set.docs")} ${st.docs} ${t("days")}`,
-    `${canEdit() && !laborOnly() ? `<button class="btn ghost" id="renewNow">🔁 ${esc(t("rn.btn").replace("{n}", st.contract_renew_days ?? 75))}</button>` : ""}${canEdit() ? `<button class="btn" id="addDoc">+ ${esc(t("doc.add"))}</button>` : ""}<button class="btn ghost" data-act="print">${esc(t("print"))}</button>`) +
+    `${!laborOnly() ? `<button class="btn ghost" id="resPlan">📋 ${esc(t("rp.btn"))}</button>` : ""}${canEdit() && !laborOnly() ? `<button class="btn ghost" id="renewNow">🔁 ${esc(t("rn.btn").replace("{n}", st.contract_renew_days ?? 75))}</button>` : ""}${canEdit() ? `<button class="btn" id="addDoc">+ ${esc(t("doc.add"))}</button>` : ""}<button class="btn ghost" data-act="print">${esc(t("print"))}</button>`) +
     `<div class="tabs" id="docKind">${tabs.map((k) => `<button class="tab ${k === kind ? "on" : ""}" data-k="${k}">${esc(t(GROUP_LABEL[k]))} <span class="pill ${bad(k) ? "s-expired" : "s-ok"}">${bad(k)}</span></button>`).join("")}</div><div class="card" id="tb"></div>`;
   $("#addDoc")?.addEventListener("click", () => openForm("documents", null, { title: t("doc.add") }));
   $("#renewNow")?.addEventListener("click", renewContractsNow);
+  $("#resPlan")?.addEventListener("click", residencyExcel);
   $$("#docKind [data-k]").forEach((b) => b.addEventListener("click", () => { tableState.docsKind = b.dataset.k; PAGES.documents(); }));
   dataTable($("#tb"), {
     id: "docs_" + kind, rows: rows.filter((r) => groupOf(r.e) === kind).sort((a, b) => (ST_ORDER[a.s.status] ?? 9) - (ST_ORDER[b.s.status] ?? 9) || (kind !== "staff" ? (a.doc_type === "ajeer" ? 0 : 1) - (b.doc_type === "ajeer" ? 0 : 1) : 0) || (a.s.days ?? 1e9) - (b.s.days ?? 1e9)), exportName: `${t("p.documents")} — ${t(GROUP_LABEL[kind])}`,
@@ -1524,6 +1526,14 @@ PAGES.documents = () => {
     },
   });
 };
+
+// Iqama + work-permit renewal sheet: both renewed for the time left on the contract (rule in logic.js).
+function residencyExcel() {
+  if (!window.XLSX) return toast("Excel library is still loading", true);
+  const plan = residencyPlan(D.employees, D.documents, { settings: settings(), appraisals: D.appraisals || [], attachments: D.attachments || [] });
+  XLSX.writeFile(residencyWorkbook(XLSX, plan, { lang: L() }), `${t("rp.file")}-${plan.today}.xlsx`);
+  toast(t("rp.done").replace("{n}", plan.rows.length).replace("{h}", plan.health.length).replace("{d}", plan.days));
+}
 
 // Order of document statuses in lists: most urgent first.
 const ST_ORDER = { expired: 0, near: 1, none: 2, pending: 3, ok: 4 };
