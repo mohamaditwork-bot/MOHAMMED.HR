@@ -1532,7 +1532,7 @@ function residencyExcel() {
   if (!window.XLSX) return toast("Excel library is still loading", true);
   const plan = residencyPlan(D.employees, D.documents, { settings: settings(), appraisals: D.appraisals || [], attachments: D.attachments || [] });
   XLSX.writeFile(residencyWorkbook(XLSX, plan, { lang: L() }), `${t("rp.file")}-${plan.today}.xlsx`);
-  toast(t("rp.done").replace("{n}", plan.rows.length).replace("{h}", plan.health.length).replace("{d}", plan.days));
+  toast(t("rp.done").replace("{n}", plan.rows.length).replace("{h}", plan.health.length).replace("{d}", plan.days).replace("{t}", ((plan.total || 0) + (plan.totalCond || 0)).toLocaleString("en-US")));
 }
 
 // Order of document statuses in lists: most urgent first.

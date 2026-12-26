@@ -87,10 +87,14 @@ export function buildAlerts(employees, documents, settings = DEFAULT_SETTINGS, t
 
 // ---------- Residence (iqama) + work-permit renewal plan ----------
 // HR rule: renew the iqama and the work permit together, only for the time left on the employee's
-// contract (3/6/9/12 months), so both end with the contract. Example: 90 days left → 3 months of each.
-// 3 months when there is no contract date, or when the contract ends first and its renewal is not
-// signed yet; nothing for a leaver whose contract ends before the iqama.
+// contract (3/6/9/12 months, the fewest that reach the contract end), so both end with the contract.
+// Example: 90 days left → 3 months of each. 3 months when there is no contract date. When the contract
+// ends before the iqama and its renewal is not signed yet, the months shown are for the next contract
+// year and apply only if the contract is renewed (otherwise nothing: the iqama already covers it).
+// Nothing for a leaver whose contract ends before the iqama.
 export const PLAN_STEPS = [3, 6, 9, 12];
+// Estimated fees: work permit per 3 months (latest Qiwa invoices), iqama per year (Jawazat).
+export const FEES = { wp_q: 2125, iq_y: 650 };
 const PLAN_TYPES = new Set(["iqama", "work_permit", "health", "contract"]);
 function addDaysIso(iso, n) {
   const d = new Date(iso + "T00:00:00Z");
@@ -116,10 +120,12 @@ export function estContractEnd(joinDate, todayIso) {
   return end;
 }
 
-// Who needs an iqama / work-permit renewal within `days` (default 50) and for how long; plus health
-// certificates in the same window. Returns { rows, health, days, today }.
+// Who needs an iqama / work-permit renewal within `days` (default 45) and for how long, with estimated
+// fees; plus health certificates in the same window. Returns { rows, health, days, today, total, totalCond, fees }.
+// total = fees of the rows that are due anyway; totalCond = fees that apply only if the contract is renewed.
 export function residencyPlan(employees, documents, { settings = DEFAULT_SETTINGS, today = todayUTC(), appraisals = [], attachments = [], days } = {}) {
-  const win = Number(days ?? settings?.plan_days) || 50;
+  const win = Number(days ?? settings?.plan_days) || 45;
+  const fees = { wp_q: Number(settings?.fee_wp_q) || FEES.wp_q, iq_y: Number(settings?.fee_iq_y) || FEES.iq_y };
   const todayIso = new Date(today).toISOString().slice(0, 10);
   const latest = new Map();
   for (const d of documents) {
@@ -147,13 +153,19 @@ export function residencyPlan(employees, documents, { settings = DEFAULT_SETTING
     if (!cEnd && (cEnd = estContractEnd(e.join_date, todayIso))) cSrc = "estimate";
     const leaving = leavingReason(c || null, myApr);
     const base = iqEnd || wpEnd;
-    let target = cEnd, months, code;
+    let target = cEnd, months, code, cond = false;
     // Contract ends first but its renewal is already signed: it will run one more year.
     const signed = c && cEnd && cEnd <= base && !leaving ? renewalReady(c, myApr, attachments) : null;
     if (signed) target = addYears(cEnd, 1);
     if (!cEnd) { months = 3; code = "no_contract"; }
-    else if (target <= base) { months = leaving ? 0 : 3; code = leaving ? "leaving" : "contract_first"; }
-    else {
+    else if (target <= base && leaving) { months = 0; code = "leaving"; }
+    else if (target <= base) {
+      // Contract ends first, renewal not signed: plan for the next contract year, only if it is renewed.
+      let next = addYears(cEnd, 1);
+      while (next <= base) next = addYears(next, 1);
+      months = PLAN_STEPS.find((m) => addMonths(base, m) >= next) ?? PLAN_STEPS[PLAN_STEPS.length - 1];
+      code = "contract_first"; cond = true;
+    } else {
       months = PLAN_STEPS.find((m) => addMonths(base, m) >= target) ?? PLAN_STEPS[PLAN_STEPS.length - 1];
       code = leaving ? "leaving_cover" : addMonths(base, 12) < target ? "max" : signed ? "after_renewal" : "ok";
     }
@@ -170,16 +182,19 @@ export function residencyPlan(employees, documents, { settings = DEFAULT_SETTING
     const gapNow = iqEnd && wpEnd ? dayDiff(wpEnd, iqEnd) : null;
     const gapNew = newIq && newWp ? dayDiff(newWp, newIq) : null;
     if (!wpCode && gapNew != null && Math.abs(gapNew) > 15) wpCode = "gap";
+    const iqFee = months ? Math.round((fees.iq_y * months / 12) * 100) / 100 : 0;
+    const wpFee = wpMonths ? Math.round((fees.wp_q * wpMonths / 3) * 100) / 100 : 0;
     rows.push({
       employee: e, iqama: iq || null, iqEnd, iqDays, wp: wp || null, wpEnd, wpDays, gapNow,
       contract: c || null, cEnd, cSrc, cDays: daysUntil(cEnd, today), leaving, signed,
-      months, newIq, wpMonths, newWp, gapNew, code, wpCode,
+      months, newIq, wpMonths, newWp, gapNew, code, wpCode, cond, iqFee, wpFee, fee: iqFee + wpFee,
     });
   }
   const first = (r) => Math.min(r.iqDays ?? 1e9, r.wpDays ?? 1e9);
   rows.sort((a, b) => first(a) - first(b));
   health.sort((a, b) => a.days - b.days);
-  return { rows, health, days: win, today: todayIso };
+  const sum = (l) => Math.round(l.reduce((t, r) => t + r.fee, 0) * 100) / 100;
+  return { rows, health, days: win, today: todayIso, total: sum(rows.filter((r) => !r.cond)), totalCond: sum(rows.filter((r) => r.cond)), fees };
 }
 
 // Saudization for a list of staff employees.
