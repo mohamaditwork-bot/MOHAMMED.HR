@@ -464,6 +464,31 @@ export async function getSettings(env) {
       await env.HR.put("settings", JSON.stringify(s));
     } catch (e) { console.error("rev 22 update failed", e); }
   }
+  // rev 23 (owner request): the Director of Operations signs in from scratch (ID number, new password, new
+  // two-step, signed out everywhere). Without an account he gets a read-only one, like the General Manager's.
+  if ((s.settings_rev || 0) < 23) {
+    try {
+      const db = await getDb(env);
+      const ds = await db.query(
+        "SELECT id_no, name_ar, name_en FROM employees WHERE status <> 'left' AND kind = 'staff' AND job_title ~* 'di[er]{1,3}ctor\\s*of\\s*operation'");
+      if (ds.length === 1 && /^[12]\d{9}$/.test(String(ds[0].id_no || ""))) {
+        const id = String(ds[0].id_no), users = await getUsers(env);
+        if (users[id]) {
+          await resetLogin(env, users[id], id);
+          await audit(env, { name: "النظام" }, "reset_login", "user", id, { name: users[id].name });
+        } else {
+          const name = ds[0].name_ar || ds[0].name_en || id;
+          users[id] = { name, role: "viewer", hash: await hashPassword(id), must_change: true, sv: 1 };
+          const removed = new Set((await env.HR.get("users_removed", "json")) || []);
+          if (removed.delete(id)) await env.HR.put("users_removed", JSON.stringify([...removed]));
+          await audit(env, { name: "النظام" }, "create", "user", id, { name, role: "viewer" });
+        }
+        await saveUsers(env, users);
+      }
+      s = { ...s, settings_rev: 23 };
+      await env.HR.put("settings", JSON.stringify(s));
+    } catch (e) { console.error("rev 23 update failed", e); }
+  }
   return { ...DEFAULT_SETTINGS, ...s };
 }
 
